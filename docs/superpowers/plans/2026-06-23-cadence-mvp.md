@@ -239,6 +239,10 @@ Create root `package.json`:
   "name": "cadence",
   "private": true,
   "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=20.19.0",
+    "pnpm": ">=9.15.0"
+  },
   "scripts": {
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck",
@@ -307,6 +311,8 @@ Create `README.md`:
 Cadence is a personal task and daily cadence app designed for Cloudflare Pages, Workers, D1, and Cron Triggers.
 
 ## Apps
+
+These directories are planned until the implementation tasks create them.
 
 - `apps/web`: React/Vite frontend.
 - `apps/api`: Cloudflare Worker API.
