@@ -5,6 +5,7 @@ import { customFieldRoutes } from "./routes/custom-fields";
 import { listRoutes } from "./routes/lists";
 import { sectionRoutes } from "./routes/sections";
 import { tagRoutes } from "./routes/tags";
+import { taskRoutes } from "./routes/tasks";
 
 export type AppBindings = {
   Bindings: Env;
@@ -25,6 +26,7 @@ export function createApp() {
   app.route("/api/sections", sectionRoutes());
   app.route("/api/tags", tagRoutes());
   app.route("/api/custom-fields", customFieldRoutes());
+  app.route("/api/tasks", taskRoutes());
 
   return app;
 }
