@@ -25,6 +25,34 @@ Then run the remote migration:
 pnpm --filter @cadence/api db:migrate:remote
 ```
 
+## Administrator Seed
+
+Version 1 uses a single administrator account. After migrations, run the seed script once before the first login. The script reads `ADMIN_EMAIL` and `ADMIN_PASSWORD`, hashes the password locally, and upserts the user by email so it is safe to rerun when rotating the initial password.
+
+Do not commit these values to the repo and do not put them in `wrangler.toml`.
+
+Local D1:
+
+```powershell
+$env:ADMIN_EMAIL = "admin@example.com"
+$env:ADMIN_PASSWORD = "replace-with-a-strong-password"
+pnpm --filter @cadence/api db:seed
+Remove-Item Env:\ADMIN_EMAIL
+Remove-Item Env:\ADMIN_PASSWORD
+```
+
+Remote D1:
+
+```powershell
+$env:ADMIN_EMAIL = "admin@example.com"
+$env:ADMIN_PASSWORD = "replace-with-a-strong-password"
+pnpm --filter @cadence/api db:seed -- --remote
+Remove-Item Env:\ADMIN_EMAIL
+Remove-Item Env:\ADMIN_PASSWORD
+```
+
+The seed command writes only the hashed password to D1 and does not print the plaintext password or hash.
+
 ## Worker Secrets
 
 ```powershell
