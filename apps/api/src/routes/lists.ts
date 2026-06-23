@@ -86,20 +86,34 @@ export function listRoutes() {
       updates.color = parsed.data.color;
     }
 
-    await createDb(context.env.DB)
+    const db = createDb(context.env.DB);
+    const userId = context.get("userId");
+    const list = await findUserList(db, userId, context.req.param("id"));
+    if (!list) {
+      return context.json({ error: "List not found" }, 404);
+    }
+
+    await db
       .update(lists)
       .set(updates)
-      .where(and(eq(lists.id, context.req.param("id")), eq(lists.userId, context.get("userId")), isNull(lists.archivedAt)));
+      .where(and(eq(lists.id, context.req.param("id")), eq(lists.userId, userId), isNull(lists.archivedAt)));
 
     return context.json({ ok: true });
   });
 
   app.delete("/:id", async (context) => {
     const now = new Date().toISOString();
-    await createDb(context.env.DB)
+    const db = createDb(context.env.DB);
+    const userId = context.get("userId");
+    const list = await findUserList(db, userId, context.req.param("id"));
+    if (!list) {
+      return context.json({ error: "List not found" }, 404);
+    }
+
+    await db
       .update(lists)
       .set({ archivedAt: now, updatedAt: now })
-      .where(and(eq(lists.id, context.req.param("id")), eq(lists.userId, context.get("userId")), isNull(lists.archivedAt)));
+      .where(and(eq(lists.id, context.req.param("id")), eq(lists.userId, userId), isNull(lists.archivedAt)));
 
     return context.json({ ok: true });
   });
@@ -136,4 +150,14 @@ export function listRoutes() {
   });
 
   return app;
+}
+
+async function findUserList(db: ReturnType<typeof createDb>, userId: string, listId: string) {
+  const rows = await db
+    .select({ id: lists.id })
+    .from(lists)
+    .where(and(eq(lists.id, listId), eq(lists.userId, userId), isNull(lists.archivedAt)))
+    .limit(1);
+
+  return rows[0] ?? null;
 }

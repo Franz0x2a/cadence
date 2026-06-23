@@ -207,6 +207,44 @@ describe("metadata API route edge cases", () => {
     expect(dbState.updates).toHaveLength(0);
   });
 
+  it("returns 404 and does not update a missing list", async () => {
+    dbState.setQueryResults([[]]);
+
+    const response = await apiRequest("/api/lists/list_missing", {
+      method: "PATCH",
+      body: JSON.stringify({ name: "Renamed" })
+    });
+
+    await expect(response.json()).resolves.toEqual({ error: "List not found" });
+    expect(response.status).toBe(404);
+    expect(dbState.updates).toHaveLength(0);
+  });
+
+  it("returns 404 and does not archive a missing list", async () => {
+    dbState.setQueryResults([[]]);
+
+    const response = await apiRequest("/api/lists/list_missing", {
+      method: "DELETE"
+    });
+
+    await expect(response.json()).resolves.toEqual({ error: "List not found" });
+    expect(response.status).toBe(404);
+    expect(dbState.updates).toHaveLength(0);
+  });
+
+  it("returns 404 and does not update a missing tag", async () => {
+    dbState.setQueryResults([[]]);
+
+    const response = await apiRequest("/api/tags/tag_missing", {
+      method: "PATCH",
+      body: JSON.stringify({ name: "Urgent", color: "#f43f5e" })
+    });
+
+    await expect(response.json()).resolves.toEqual({ error: "Tag not found" });
+    expect(response.status).toBe(404);
+    expect(dbState.updates).toHaveLength(0);
+  });
+
   it("returns 404 and does not update a custom field whose list is archived", async () => {
     dbState.setQueryResults([[]]);
 

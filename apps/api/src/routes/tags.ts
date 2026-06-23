@@ -50,10 +50,16 @@ export function tagRoutes() {
       return context.json({ error: "Invalid tag payload" }, 400);
     }
 
-    await createDb(context.env.DB)
+    const db = createDb(context.env.DB);
+    const tag = await findUserTag(db, context.get("userId"), context.req.param("id"));
+    if (!tag) {
+      return context.json({ error: "Tag not found" }, 404);
+    }
+
+    await db
       .update(tags)
       .set({ name: parsed.data.name, color: parsed.data.color ?? null })
-      .where(and(eq(tags.id, context.req.param("id")), eq(tags.userId, context.get("userId"))));
+      .where(and(eq(tags.id, tag.id), eq(tags.userId, context.get("userId"))));
 
     return context.json({ ok: true });
   });
