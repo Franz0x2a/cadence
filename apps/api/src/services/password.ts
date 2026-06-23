@@ -10,10 +10,15 @@ export async function hashPassword(password: string): Promise<string> {
 }
 
 export async function verifyPassword(password: string, encoded: string): Promise<boolean> {
-  const [scheme, iterationsValue, saltValue, expectedValue] = encoded.split("$");
+  const parts = encoded.split("$");
+  if (parts.length !== 4) {
+    return false;
+  }
+
+  const [scheme, iterationsValue, saltValue, expectedValue] = parts;
   const iterations = Number(iterationsValue);
 
-  if (scheme !== "pbkdf2" || !Number.isSafeInteger(iterations) || iterations < 1 || !saltValue || !expectedValue) {
+  if (scheme !== "pbkdf2" || iterations !== ITERATIONS || !saltValue || !expectedValue) {
     return false;
   }
 

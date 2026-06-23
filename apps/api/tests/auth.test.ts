@@ -27,6 +27,8 @@ describe("password service", () => {
     await expect(verifyPassword("password", "bad scheme$210000$AAAA$AAAA")).resolves.toBe(false);
     await expect(verifyPassword("password", "pbkdf2$210000$!!!!$AAAA")).resolves.toBe(false);
     await expect(verifyPassword("password", "pbkdf2$not-a-number$AAAA$AAAA")).resolves.toBe(false);
+    await expect(verifyPassword("password", "pbkdf2$999999999$AAAA$AAAA")).resolves.toBe(false);
+    await expect(verifyPassword("password", "pbkdf2$210000$AAAA$AAAA$extra")).resolves.toBe(false);
   });
 });
 
