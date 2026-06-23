@@ -38,6 +38,14 @@ export async function loginWithPassword(env: Env, email: string, password: strin
   };
 }
 
+export async function getUserDtoById(env: Env, userId: string): Promise<AuthUserDto | null> {
+  const user = await createDb(env.DB).query.users.findFirst({
+    where: eq(users.id, userId)
+  });
+
+  return user ? toAuthUserDto(user) : null;
+}
+
 function toAuthUserDto(user: typeof users.$inferSelect): AuthUserDto {
   return {
     id: user.id,

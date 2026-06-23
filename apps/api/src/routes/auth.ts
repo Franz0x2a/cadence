@@ -3,7 +3,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import type { AppBindings } from "../app";
 import { requireAuth } from "../middleware/auth";
-import { loginWithPassword } from "../services/auth-service";
+import { getUserDtoById, loginWithPassword } from "../services/auth-service";
 import { deleteSession } from "../services/sessions";
 
 const loginSchema = z.object({
@@ -28,7 +28,7 @@ export function authRoutes() {
 
     setCookie(context, context.env.COOKIE_NAME, result.session.token, {
       httpOnly: true,
-      secure: true,
+      secure: shouldUseSecureCookie(context.req.url),
       sameSite: "Lax",
       path: "/",
       expires: new Date(result.session.expiresAt)
@@ -43,13 +43,29 @@ export function authRoutes() {
       await deleteSession(context.env, token);
     }
 
-    deleteCookie(context, context.env.COOKIE_NAME, { path: "/" });
+    deleteCookie(context, context.env.COOKIE_NAME, {
+      path: "/",
+      secure: shouldUseSecureCookie(context.req.url),
+      sameSite: "Lax"
+    });
     return context.json({ ok: true });
   });
 
-  app.get("/me", requireAuth, (context) => {
-    return context.json({ user: { id: context.get("userId") } });
+  app.get("/me", requireAuth, async (context) => {
+    const user = await getUserDtoById(context.env, context.get("userId"));
+    if (!user) {
+      return context.json({ error: "Unauthorized" }, 401);
+    }
+
+    return context.json({ user });
   });
 
   return app;
+}
+
+export function shouldUseSecureCookie(requestUrl: string): boolean {
+  const url = new URL(requestUrl);
+  const isLocalHttp = url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1");
+
+  return !isLocalHttp;
 }

@@ -1294,7 +1294,7 @@ export function authRoutes() {
 
     setCookie(context, context.env.COOKIE_NAME, result.session.token, {
       httpOnly: true,
-      secure: true,
+      secure: shouldUseSecureCookie(context.req.url),
       sameSite: "Lax",
       path: "/",
       expires: new Date(result.session.expiresAt)
