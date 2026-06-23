@@ -1,5 +1,13 @@
-import { createId, repeatRuleSchema, type CreateTaskInput, type RepeatRuleInput } from "@cadence/shared";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import {
+  addDays,
+  createId,
+  formatDateOnly,
+  parseDateOnly,
+  repeatRuleSchema,
+  type CreateTaskInput,
+  type RepeatRuleInput
+} from "@cadence/shared";
+import { and, asc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import { createDb } from "../db/client";
 import { lists, repeatRules, sections, tasks } from "../db/schema";
 import type { Env } from "../env";
@@ -20,12 +28,73 @@ export type ReorderTasksInput = {
   orderedTaskIds: string[];
 };
 
+export type TaskView = "inbox" | "today" | "upcoming";
+
+export type ListTasksInput = {
+  view?: TaskView | undefined;
+  listId?: string | undefined;
+  date?: string | undefined;
+};
+
 type TaskRow = typeof tasks.$inferSelect;
+type TaskReadRow = Pick<
+  TaskRow,
+  "id" | "title" | "status" | "priority" | "dueDate" | "listId" | "sectionId" | "notes" | "reminderAt" | "completedAt" | "sortOrder"
+>;
 type RepeatRuleRow = typeof repeatRules.$inferSelect;
 type SectionLookupRow = Pick<typeof sections.$inferSelect, "id" | "listId">;
 
 export function buildSortUpdates(orderedTaskIds: string[]) {
   return orderedTaskIds.map((id, index) => ({ id, sortOrder: (index + 1) * 1000 }));
+}
+
+export async function listTasks(env: Env, userId: string, input: ListTasksInput = {}): Promise<TaskReadRow[]> {
+  const db = createDb(env.DB);
+  const filters = [eq(tasks.userId, userId), isNull(tasks.deletedAt)];
+  const view = input.view ?? (input.listId ? undefined : "inbox");
+
+  if (input.listId) {
+    const list = await findUserList(db, userId, input.listId);
+    if (!list) {
+      throw new TaskServiceError("List not found", 404);
+    }
+    filters.push(eq(tasks.listId, input.listId));
+  } else if (view === "inbox") {
+    filters.push(isNull(tasks.listId));
+  }
+
+  if (view === "today") {
+    filters.push(eq(tasks.dueDate, input.date ?? getCurrentDateOnly(env.APP_TIMEZONE)));
+  }
+
+  if (view === "upcoming") {
+    const startDate = input.date ?? getCurrentDateOnly(env.APP_TIMEZONE);
+    const endDate = formatDateOnly(addDays(parseDateOnly(startDate), 7));
+    filters.push(gte(tasks.dueDate, startDate), lte(tasks.dueDate, endDate));
+  }
+
+  return db
+    .select(taskReadColumns)
+    .from(tasks)
+    .where(and(...filters))
+    .orderBy(
+      sql`case when ${tasks.status} = 'open' then 0 else 1 end`,
+      sql`case when ${tasks.dueDate} is null then 1 else 0 end`,
+      asc(tasks.dueDate),
+      asc(tasks.sortOrder),
+      asc(tasks.title)
+    );
+}
+
+export async function getTask(env: Env, userId: string, taskId: string): Promise<TaskReadRow | null> {
+  const db = createDb(env.DB);
+  const rows = await db
+    .select(taskReadColumns)
+    .from(tasks)
+    .where(and(eq(tasks.id, taskId), eq(tasks.userId, userId), isNull(tasks.deletedAt)))
+    .limit(1);
+
+  return rows[0] ?? null;
 }
 
 export async function createTask(env: Env, userId: string, input: CreateTaskInput) {
@@ -325,4 +394,39 @@ function compareTaskListId(value: string | null) {
 
 function compareTaskSectionId(value: string | null) {
   return value === null ? isNull(tasks.sectionId) : eq(tasks.sectionId, value);
+}
+
+const taskReadColumns = {
+  id: tasks.id,
+  title: tasks.title,
+  status: tasks.status,
+  priority: tasks.priority,
+  dueDate: tasks.dueDate,
+  listId: tasks.listId,
+  sectionId: tasks.sectionId,
+  notes: tasks.notes,
+  reminderAt: tasks.reminderAt,
+  completedAt: tasks.completedAt,
+  sortOrder: tasks.sortOrder
+};
+
+function getCurrentDateOnly(timeZone: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).formatToParts(new Date());
+    const year = parts.find((part) => part.type === "year")?.value;
+    const month = parts.find((part) => part.type === "month")?.value;
+    const day = parts.find((part) => part.type === "day")?.value;
+    if (year && month && day) {
+      return `${year}-${month}-${day}`;
+    }
+  } catch {
+    // Fall back to UTC if the configured timezone is unavailable in the runtime.
+  }
+
+  return formatDateOnly(new Date());
 }

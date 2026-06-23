@@ -1,4 +1,4 @@
-import { createTaskSchema } from "@cadence/shared";
+import { createTaskSchema, isValidDateOnly } from "@cadence/shared";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -7,11 +7,19 @@ import { requireAuth } from "../middleware/auth";
 import {
   completeTask,
   createTask,
+  getTask,
+  listTasks,
   reopenTask,
   reorderTasks,
   softDeleteTask,
   TaskServiceError
 } from "../services/task-service";
+
+const listTasksQuerySchema = z.object({
+  view: z.enum(["inbox", "today", "upcoming"]).optional(),
+  listId: z.string().min(1).optional(),
+  date: z.string().refine(isValidDateOnly).optional()
+});
 
 const reorderSchema = z.object({
   listId: z.string().min(1).nullable(),
@@ -23,6 +31,20 @@ export function taskRoutes() {
   const app = new Hono<AppBindings>();
 
   app.use("*", requireAuth);
+
+  app.get("/", async (context) => {
+    const parsed = listTasksQuerySchema.safeParse(context.req.query());
+    if (!parsed.success) {
+      return context.json({ error: "Invalid task query" }, 400);
+    }
+
+    try {
+      const tasks = await listTasks(context.env, context.get("userId"), parsed.data);
+      return context.json({ tasks });
+    } catch (error) {
+      return handleTaskServiceError(context, error);
+    }
+  });
 
   app.post("/", async (context) => {
     const parsed = createTaskSchema.safeParse(await context.req.json().catch(() => null));
@@ -50,6 +72,15 @@ export function taskRoutes() {
     } catch (error) {
       return handleTaskServiceError(context, error);
     }
+  });
+
+  app.get("/:id", async (context) => {
+    const task = await getTask(context.env, context.get("userId"), context.req.param("id"));
+    if (!task) {
+      return context.json({ error: "Task not found" }, 404);
+    }
+
+    return context.json({ task });
   });
 
   app.post("/:id/complete", async (context) => {

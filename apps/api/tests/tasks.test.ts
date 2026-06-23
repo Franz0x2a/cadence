@@ -8,6 +8,7 @@ type QueryCall = {
   table?: unknown;
   where?: unknown;
   limit?: number;
+  orderBy?: unknown[];
 };
 
 function createTaskRow(overrides: Partial<Record<string, unknown>> = {}) {
@@ -77,6 +78,44 @@ function conditionHasColumnValue(condition: unknown, columnName: string, value: 
   return foundColumn && foundValue;
 }
 
+function conditionHasColumn(condition: unknown, column: unknown): boolean {
+  const seen = new WeakSet<object>();
+
+  function visit(node: unknown): boolean {
+    if (node === column) {
+      return true;
+    }
+    if (node === null || typeof node !== "object" || seen.has(node)) {
+      return false;
+    }
+    seen.add(node);
+
+    return Object.values(node as Record<string, unknown>).some(visit);
+  }
+
+  return visit(condition);
+}
+
+function conditionHasValue(condition: unknown, value: unknown): boolean {
+  const seen = new WeakSet<object>();
+
+  function visit(node: unknown): boolean {
+    if (node === null || typeof node !== "object" || seen.has(node)) {
+      return false;
+    }
+    seen.add(node);
+
+    const record = node as Record<string, unknown>;
+    if (record.value === value) {
+      return true;
+    }
+
+    return Object.values(record).some(visit);
+  }
+
+  return visit(condition);
+}
+
 const dbState = vi.hoisted(() => ({
   queryResults: [] as QueryResult[],
   updateResults: [] as unknown[][],
@@ -111,6 +150,10 @@ function createSelectBuilder(selected?: Record<string, unknown>) {
     },
     limit(limit: number) {
       call.limit = limit;
+      return builder;
+    },
+    orderBy(...orderBy: unknown[]) {
+      call.orderBy = orderBy;
       return builder;
     },
     then(resolve: (value: unknown[]) => unknown, reject?: (reason: unknown) => unknown) {
@@ -292,6 +335,139 @@ describe("reorderTasks", () => {
 });
 
 describe("task service CRUD", () => {
+  it("lists inbox tasks scoped to the current user and excluding deleted tasks", async () => {
+    const { listTasks } = await import("../src/services/task-service");
+    const { tasks } = await import("../src/db/schema");
+    dbState.setQueryResults([
+      [
+        createTaskRow({ id: "task_1", listId: null, sectionId: null, sortOrder: 1000, title: "Inbox open" }),
+        createTaskRow({
+          id: "task_2",
+          listId: null,
+          sectionId: null,
+          status: "completed",
+          completedAt: "2026-06-20T10:00:00.000Z",
+          sortOrder: 2000,
+          title: "Inbox done"
+        })
+      ]
+    ]);
+
+    const result = await listTasks(env, "usr_1", { view: "inbox" });
+
+    expect(result).toEqual([
+      expect.objectContaining({
+        id: "task_1",
+        title: "Inbox open",
+        status: "open",
+        priority: "low",
+        dueDate: "2026-06-20",
+        listId: null,
+        sectionId: null,
+        notes: "Kitchen first",
+        reminderAt: null,
+        completedAt: null,
+        sortOrder: 1000
+      }),
+      expect.objectContaining({
+        id: "task_2",
+        title: "Inbox done",
+        status: "completed",
+        listId: null,
+        sortOrder: 2000
+      })
+    ]);
+    expect(dbState.queryCalls).toHaveLength(1);
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, tasks.userId)).toBe(true);
+    expect(conditionHasValue(dbState.queryCalls[0]?.where, "usr_1")).toBe(true);
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, tasks.deletedAt)).toBe(true);
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, tasks.listId)).toBe(true);
+    expect(dbState.queryCalls[0]?.orderBy?.length).toBeGreaterThan(0);
+  });
+
+  it("lists today and upcoming tasks using a deterministic date query", async () => {
+    const { listTasks } = await import("../src/services/task-service");
+    const { tasks } = await import("../src/db/schema");
+    dbState.setQueryResults([
+      [createTaskRow({ id: "task_today", dueDate: "2026-06-23" })],
+      [createTaskRow({ id: "task_next", dueDate: "2026-06-30" })]
+    ]);
+
+    const todayTasks = await listTasks(env, "usr_1", { view: "today", date: "2026-06-23" });
+    const upcomingTasks = await listTasks(env, "usr_1", { view: "upcoming", date: "2026-06-23" });
+
+    expect(todayTasks.map((task) => task.id)).toEqual(["task_today"]);
+    expect(upcomingTasks.map((task) => task.id)).toEqual(["task_next"]);
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, tasks.dueDate)).toBe(true);
+    expect(conditionHasValue(dbState.queryCalls[0]?.where, "2026-06-23")).toBe(true);
+    expect(conditionHasColumn(dbState.queryCalls[1]?.where, tasks.dueDate)).toBe(true);
+    expect(conditionHasValue(dbState.queryCalls[1]?.where, "2026-06-23")).toBe(true);
+    expect(conditionHasValue(dbState.queryCalls[1]?.where, "2026-06-30")).toBe(true);
+  });
+
+  it("lists tasks for a user-owned active list", async () => {
+    const { listTasks } = await import("../src/services/task-service");
+    const { lists, tasks } = await import("../src/db/schema");
+    dbState.setQueryResults([[{ id: "list_1" }], [createTaskRow({ id: "task_1", listId: "list_1" })]]);
+
+    const result = await listTasks(env, "usr_1", { listId: "list_1" });
+
+    expect(result.map((task) => task.id)).toEqual(["task_1"]);
+    expect(dbState.queryCalls).toHaveLength(2);
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, lists.id)).toBe(true);
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, lists.userId)).toBe(true);
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, lists.archivedAt)).toBe(true);
+    expect(conditionHasColumn(dbState.queryCalls[1]?.where, tasks.listId)).toBe(true);
+    expect(conditionHasValue(dbState.queryCalls[1]?.where, "list_1")).toBe(true);
+  });
+
+  it("rejects task list reads for lists outside the current user", async () => {
+    const { listTasks } = await import("../src/services/task-service");
+    dbState.setQueryResults([[]]);
+
+    await expect(listTasks(env, "usr_1", { listId: "list_missing" })).rejects.toMatchObject({
+      message: "List not found",
+      status: 404
+    });
+
+    expect(dbState.queryCalls).toHaveLength(1);
+  });
+
+  it("returns one current-user non-deleted task by id", async () => {
+    const { getTask } = await import("../src/services/task-service");
+    const { tasks } = await import("../src/db/schema");
+    dbState.setQueryResults([[createTaskRow({ id: "task_1", title: "Read detail" })]]);
+
+    const task = await getTask(env, "usr_1", "task_1");
+
+    expect(task).toEqual(
+      expect.objectContaining({
+        id: "task_1",
+        title: "Read detail",
+        status: "open",
+        priority: "low",
+        dueDate: "2026-06-20",
+        listId: "list_1",
+        sectionId: "sec_1",
+        notes: "Kitchen first",
+        reminderAt: null,
+        completedAt: null,
+        sortOrder: 1000
+      })
+    );
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, tasks.id)).toBe(true);
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, tasks.userId)).toBe(true);
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, tasks.deletedAt)).toBe(true);
+    expect(dbState.queryCalls[0]?.limit).toBe(1);
+  });
+
+  it("returns null when task detail is missing or not visible to the current user", async () => {
+    const { getTask } = await import("../src/services/task-service");
+    dbState.setQueryResults([[]]);
+
+    await expect(getTask(env, "usr_1", "task_missing")).resolves.toBeNull();
+  });
+
   it("creates an open task scoped to the current user", async () => {
     const { createTask } = await import("../src/services/task-service");
     dbState.setQueryResults([[{ id: "list_1" }]]);
@@ -576,6 +752,88 @@ describe("task service CRUD", () => {
 });
 
 describe("task routes", () => {
+  it("returns tasks from the list read route", async () => {
+    dbState.setQueryResults([[createTaskRow({ id: "task_1", listId: null, sectionId: null, title: "Inbox open" })]]);
+
+    const response = await apiRequest("/api/tasks?view=inbox");
+
+    await expect(response.json()).resolves.toEqual({
+      tasks: [
+        expect.objectContaining({
+          id: "task_1",
+          title: "Inbox open",
+          status: "open",
+          priority: "low",
+          dueDate: "2026-06-20",
+          listId: null,
+          sectionId: null,
+          notes: "Kitchen first",
+          reminderAt: null,
+          completedAt: null,
+          sortOrder: 1000
+        })
+      ]
+    });
+    expect(response.status).toBe(200);
+  });
+
+  it.each(["later", "done"])("returns 400 for invalid task view %s", async (view) => {
+    const response = await apiRequest(`/api/tasks?view=${view}`);
+
+    await expect(response.json()).resolves.toEqual({ error: "Invalid task query" });
+    expect(response.status).toBe(400);
+    expect(dbState.queryCalls).toHaveLength(0);
+  });
+
+  it.each(["2026-6-23", "2026-02-31", "not-a-date"])("returns 400 for invalid task date %s", async (date) => {
+    const response = await apiRequest(`/api/tasks?view=today&date=${date}`);
+
+    await expect(response.json()).resolves.toEqual({ error: "Invalid task query" });
+    expect(response.status).toBe(400);
+    expect(dbState.queryCalls).toHaveLength(0);
+  });
+
+  it("returns 404 for list reads when the list is not active for the current user", async () => {
+    dbState.setQueryResults([[]]);
+
+    const response = await apiRequest("/api/tasks?listId=list_missing");
+
+    await expect(response.json()).resolves.toEqual({ error: "List not found" });
+    expect(response.status).toBe(404);
+  });
+
+  it("returns one task from the detail read route", async () => {
+    dbState.setQueryResults([[createTaskRow({ id: "task_1", title: "Read detail" })]]);
+
+    const response = await apiRequest("/api/tasks/task_1");
+
+    await expect(response.json()).resolves.toEqual({
+      task: expect.objectContaining({
+        id: "task_1",
+        title: "Read detail",
+        status: "open",
+        priority: "low",
+        dueDate: "2026-06-20",
+        listId: "list_1",
+        sectionId: "sec_1",
+        notes: "Kitchen first",
+        reminderAt: null,
+        completedAt: null,
+        sortOrder: 1000
+      })
+    });
+    expect(response.status).toBe(200);
+  });
+
+  it("returns 404 for task detail reads outside the current user scope", async () => {
+    dbState.setQueryResults([[]]);
+
+    const response = await apiRequest("/api/tasks/task_missing");
+
+    await expect(response.json()).resolves.toEqual({ error: "Task not found" });
+    expect(response.status).toBe(404);
+  });
+
   it("returns 404 from task creation when list does not belong to the user", async () => {
     dbState.setQueryResults([[]]);
 
