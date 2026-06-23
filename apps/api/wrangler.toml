@@ -5,7 +5,7 @@ compatibility_date = "2026-06-23"
 [[d1_databases]]
 binding = "DB"
 database_name = "cadence"
-# Task 11 must replace this dummy UUID with the real Cloudflare D1 database_id.
+# Replace this placeholder with the database_id returned by `wrangler d1 create cadence`.
 database_id = "00000000-0000-0000-0000-000000000000"
 preview_database_id = "cadence-local"
 
