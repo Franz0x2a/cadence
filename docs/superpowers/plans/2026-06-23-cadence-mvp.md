@@ -1026,10 +1026,11 @@ Expected: commit succeeds.
 - Create: `apps/api/src/services/password.ts`
 - Create: `apps/api/src/services/sessions.ts`
 - Create: `apps/api/src/services/auth-service.ts`
+- Create: `apps/api/src/services/reminder-service.ts`
 - Create: `apps/api/src/routes/auth.ts`
 - Create: `apps/api/tests/auth.test.ts`
 
-- [ ] **Step 1: Write failing auth service tests**
+- [x] **Step 1: Write failing auth service tests**
 
 Create `apps/api/tests/auth.test.ts`:
 
@@ -1054,7 +1055,7 @@ pnpm --filter @cadence/api test -- auth.test.ts
 
 Expected: fails because password service does not exist.
 
-- [ ] **Step 2: Implement password hashing with Web Crypto**
+- [x] **Step 2: Implement password hashing with Web Crypto**
 
 Create `apps/api/src/services/password.ts`:
 
@@ -1114,7 +1115,7 @@ function fromBase64(value: string): Uint8Array {
 }
 ```
 
-- [ ] **Step 3: Implement Worker app shell**
+- [x] **Step 3: Implement Worker app shell**
 
 Create `apps/api/src/app.ts`:
 
@@ -1175,7 +1176,7 @@ export async function runReminderScan(_env: Env): Promise<void> {
 }
 ```
 
-- [ ] **Step 4: Implement session helpers and auth route**
+- [x] **Step 4: Implement session helpers and auth route**
 
 Create `apps/api/src/services/sessions.ts`:
 
@@ -1323,7 +1324,7 @@ export function authRoutes() {
 }
 ```
 
-- [ ] **Step 5: Verify auth foundation**
+- [x] **Step 5: Verify auth foundation**
 
 Run:
 
@@ -1334,7 +1335,7 @@ pnpm --filter @cadence/api typecheck
 
 Expected: tests and typecheck pass.
 
-- [ ] **Step 6: Commit auth foundation**
+- [x] **Step 6: Commit auth foundation**
 
 Run:
 

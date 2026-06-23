@@ -1,11 +1,12 @@
+import type { Env } from "./env";
+import { createApp } from "./app";
+import { runReminderScan } from "./services/reminder-service";
+
+const app = createApp();
+
 export default {
-  fetch(request: Request): Response {
-    const url = new URL(request.url);
-
-    if (url.pathname === "/api/health") {
-      return Response.json({ ok: true });
-    }
-
-    return Response.json({ error: "Not found" }, { status: 404 });
+  fetch: app.fetch,
+  async scheduled(_event: ScheduledEvent, env: Env, _ctx: ExecutionContext) {
+    await runReminderScan(env);
   }
 };
