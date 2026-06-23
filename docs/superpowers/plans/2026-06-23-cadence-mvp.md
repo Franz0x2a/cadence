@@ -706,11 +706,12 @@ Create `apps/api/package.json`:
     "zod": "^3.25.67"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250620.0",
     "drizzle-kit": "^0.31.4",
-    "typescript": "workspace:^",
-    "vitest": "workspace:^",
-    "wrangler": "^4.22.0",
-    "tsx": "workspace:^"
+    "tsx": "^4.20.3",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4",
+    "wrangler": "^4.22.0"
   }
 }
 ```
