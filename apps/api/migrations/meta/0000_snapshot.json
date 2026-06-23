@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "f5a65e4f-ecbd-42c7-bef4-f54cef853057",
+  "id": "c46413be-8290-4b8b-a791-4da2d0e6e6ef",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "checklist_items": {
@@ -943,20 +943,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
           "autoincrement": false
         }
       },

@@ -87,9 +87,7 @@ export const tags = sqliteTable("tags", {
   id: text("id").primaryKey(),
   userId: text("user_id").notNull().references(() => users.id),
   name: text("name").notNull(),
-  color: text("color"),
-  createdAt: text("created_at").notNull(),
-  updatedAt: text("updated_at").notNull()
+  color: text("color")
 });
 
 export const taskTags = sqliteTable(

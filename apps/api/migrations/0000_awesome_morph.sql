@@ -132,8 +132,6 @@ CREATE TABLE `tags` (
 	`user_id` text NOT NULL,
 	`name` text NOT NULL,
 	`color` text,
-	`created_at` text NOT NULL,
-	`updated_at` text NOT NULL,
 	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint
