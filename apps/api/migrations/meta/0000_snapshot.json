@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "41089824-beb3-4865-a2c8-ce6dd703bf30",
+  "id": "f5a65e4f-ecbd-42c7-bef4-f54cef853057",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "checklist_items": {
@@ -244,7 +244,16 @@
           "autoincrement": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "custom_field_value_task_field_unique": {
+          "name": "custom_field_value_task_field_unique",
+          "columns": [
+            "task_id",
+            "field_id"
+          ],
+          "isUnique": true
+        }
+      },
       "foreignKeys": {
         "custom_field_values_user_id_users_id_fk": {
           "name": "custom_field_values_user_id_users_id_fk",

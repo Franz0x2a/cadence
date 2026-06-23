@@ -37,6 +37,7 @@ CREATE TABLE `custom_field_values` (
 	FOREIGN KEY (`field_id`) REFERENCES `custom_field_definitions`(`id`) ON UPDATE no action ON DELETE no action
 );
 --> statement-breakpoint
+CREATE UNIQUE INDEX `custom_field_value_task_field_unique` ON `custom_field_values` (`task_id`,`field_id`);--> statement-breakpoint
 CREATE TABLE `daily_cadences` (
 	`id` text PRIMARY KEY NOT NULL,
 	`user_id` text NOT NULL,

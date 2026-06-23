@@ -240,7 +240,7 @@ Create root `package.json`:
   "private": true,
   "packageManager": "pnpm@9.15.0",
   "engines": {
-    "node": ">=20.19.0",
+    "node": ">=22.12.0",
     "pnpm": ">=9.15.0"
   },
   "scripts": {
@@ -674,6 +674,7 @@ Expected: commit succeeds.
 - Create: `apps/api/vitest.config.ts`
 - Create: `apps/api/wrangler.toml`
 - Create: `apps/api/drizzle.config.ts`
+- Create: `apps/api/src/index.ts`
 - Create: `apps/api/src/env.ts`
 - Create: `apps/api/src/db/schema.ts`
 - Create: `apps/api/src/db/client.ts`
@@ -753,7 +754,8 @@ compatibility_date = "2026-06-23"
 [[d1_databases]]
 binding = "DB"
 database_name = "cadence"
-database_id = "replace-with-cloudflare-d1-database-id"
+# Task 11 must replace this dummy UUID with the real Cloudflare D1 database_id.
+database_id = "00000000-0000-0000-0000-000000000000"
 preview_database_id = "cadence-local"
 
 [triggers]
@@ -787,6 +789,22 @@ export interface Env {
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_CHAT_ID?: string;
 }
+```
+
+Create `apps/api/src/index.ts` as the minimal Worker entry until Task 4 adds the full Hono app:
+
+```ts
+export default {
+  fetch(request: Request): Response {
+    const url = new URL(request.url);
+
+    if (url.pathname === "/api/health") {
+      return Response.json({ ok: true });
+    }
+
+    return Response.json({ error: "Not found" }, { status: 404 });
+  }
+};
 ```
 
 - [ ] **Step 3: Create Drizzle schema**
@@ -912,7 +930,9 @@ export const customFieldValues = sqliteTable("custom_field_values", {
   fieldId: text("field_id").notNull().references(() => customFieldDefinitions.id),
   valueJson: text("value_json").notNull(),
   updatedAt: text("updated_at").notNull()
-});
+}, (table) => ({
+  uniqTaskField: uniqueIndex("custom_field_value_task_field_unique").on(table.taskId, table.fieldId)
+}));
 
 export const reminderDeliveries = sqliteTable("reminder_deliveries", {
   id: text("id").primaryKey(),

@@ -113,14 +113,18 @@ export const customFieldDefinitions = sqliteTable("custom_field_definitions", {
   updatedAt: text("updated_at").notNull()
 });
 
-export const customFieldValues = sqliteTable("custom_field_values", {
-  id: text("id").primaryKey(),
-  userId: text("user_id").notNull().references(() => users.id),
-  taskId: text("task_id").notNull().references(() => tasks.id),
-  fieldId: text("field_id").notNull().references(() => customFieldDefinitions.id),
-  valueJson: text("value_json").notNull(),
-  updatedAt: text("updated_at").notNull()
-});
+export const customFieldValues = sqliteTable(
+  "custom_field_values",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull().references(() => users.id),
+    taskId: text("task_id").notNull().references(() => tasks.id),
+    fieldId: text("field_id").notNull().references(() => customFieldDefinitions.id),
+    valueJson: text("value_json").notNull(),
+    updatedAt: text("updated_at").notNull()
+  },
+  (table) => [uniqueIndex("custom_field_value_task_field_unique").on(table.taskId, table.fieldId)]
+);
 
 export const reminderDeliveries = sqliteTable(
   "reminder_deliveries",
