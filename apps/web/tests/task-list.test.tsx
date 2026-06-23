@@ -1,6 +1,8 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { Sidebar } from "../src/components/layout/sidebar";
 import { TaskList, type TaskListItem } from "../src/components/tasks/task-list";
 
 const tasks: TaskListItem[] = [
@@ -47,5 +49,28 @@ describe("TaskList", () => {
 
     expect(screen.getByLabelText("已完成：归档已完成事项")).toBeInTheDocument();
     expect(screen.getByText("已完成")).toBeInTheDocument();
+  });
+
+  it("renders the default empty state when there are no tasks", () => {
+    render(<TaskList tasks={[]} onSelect={() => undefined} />);
+
+    expect(screen.getByText("暂无任务")).toBeInTheDocument();
+  });
+});
+
+describe("Sidebar", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("does not render unavailable workspace navigation items", () => {
+    render(
+      <MemoryRouter>
+        <Sidebar />
+      </MemoryRouter>
+    );
+
+    expect(screen.queryByRole("link", { name: "月历" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "设置" })).not.toBeInTheDocument();
   });
 });
