@@ -28,6 +28,13 @@ interface ReminderRow {
   attemptCount: number | null;
 }
 
+interface ClaimReminderInput {
+  userId: string;
+  taskId: string;
+  reminderAt: string;
+  now: string;
+}
+
 export function shouldSendReminder(input: ReminderDecisionInput): boolean {
   if (input.status !== "open") {
     return false;
@@ -100,47 +107,46 @@ export async function scanDueReminders(env: Env, notifier: Notifier, now = new D
       continue;
     }
 
+    let deliveryId: string | null = null;
+    try {
+      deliveryId = await claimReminderDelivery(env, {
+        userId: row.userId,
+        taskId: row.id,
+        reminderAt,
+        now
+      });
+    } catch (error) {
+      continue;
+    }
+
+    if (deliveryId === null) {
+      continue;
+    }
+
     try {
       await notifier.send({
         title: row.title,
         body: row.notes ?? ""
       });
-      await upsertReminderDelivery(env, {
-        userId: row.userId,
-        taskId: row.id,
-        reminderAt,
-        status: "sent",
-        lastError: null,
-        sentAt: now,
-        now
-      });
     } catch (error) {
-      await upsertReminderDelivery(env, {
-        userId: row.userId,
-        taskId: row.id,
-        reminderAt,
-        status: "failed",
-        lastError: error instanceof Error ? error.message : String(error),
-        sentAt: null,
-        now
-      });
+      try {
+        await markReminderFailed(env, deliveryId, error instanceof Error ? error.message : String(error));
+      } catch {
+        // Keep later reminders isolated from a failed final-status write.
+      }
+      continue;
+    }
+
+    try {
+      await markReminderSent(env, deliveryId, now);
+    } catch {
+      // The notification was already sent. Do not convert this into a failed delivery.
     }
   }
 }
 
-async function upsertReminderDelivery(
-  env: Env,
-  input: {
-    userId: string;
-    taskId: string;
-    reminderAt: string;
-    status: "sent" | "failed";
-    lastError: string | null;
-    sentAt: string | null;
-    now: string;
-  }
-): Promise<void> {
-  await env.DB.prepare(
+async function claimReminderDelivery(env: Env, input: ClaimReminderInput): Promise<string | null> {
+  const result = await env.DB.prepare(
     `
       insert into reminder_deliveries (
         id,
@@ -158,8 +164,12 @@ async function upsertReminderDelivery(
       on conflict(task_id, reminder_at, channel) do update set
         status = excluded.status,
         attempt_count = reminder_deliveries.attempt_count + 1,
-        last_error = excluded.last_error,
-        sent_at = excluded.sent_at
+        last_error = null,
+        sent_at = null
+      where reminder_deliveries.status != ?
+        and reminder_deliveries.status != ?
+        and reminder_deliveries.attempt_count < ?
+      returning id
     `
   )
     .bind(
@@ -168,11 +178,44 @@ async function upsertReminderDelivery(
       input.taskId,
       input.reminderAt,
       REMINDER_CHANNEL,
-      input.status,
+      "pending",
       1,
-      input.lastError,
-      input.sentAt,
-      input.now
+      null,
+      null,
+      input.now,
+      "pending",
+      "sent",
+      MAX_REMINDER_ATTEMPTS
     )
+    .all<{ id: string }>();
+
+  return result.results?.[0]?.id ?? null;
+}
+
+async function markReminderSent(env: Env, deliveryId: string, now: string): Promise<void> {
+  await env.DB.prepare(
+    `
+      update reminder_deliveries
+      set status = ?,
+        last_error = null,
+        sent_at = ?
+      where id = ?
+    `
+  )
+    .bind("sent", now, deliveryId)
+    .run();
+}
+
+async function markReminderFailed(env: Env, deliveryId: string, message: string): Promise<void> {
+  await env.DB.prepare(
+    `
+      update reminder_deliveries
+      set status = ?,
+        last_error = ?,
+        sent_at = null
+      where id = ?
+    `
+  )
+    .bind("failed", message, deliveryId)
     .run();
 }
