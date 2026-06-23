@@ -29,26 +29,40 @@ pnpm --filter @cadence/api db:migrate:remote
 
 Version 1 uses a single administrator account. After migrations, run the seed script once before the first login. The script reads `ADMIN_EMAIL` and `ADMIN_PASSWORD`, hashes the password locally, and upserts the user by email so it is safe to rerun when rotating the initial password.
 
-Do not commit these values to the repo and do not put them in `wrangler.toml`.
+Do not commit these values to the repo and do not put them in `wrangler.toml`. Enter the password with `Read-Host -AsSecureString` so the plaintext password is not written to PowerShell history.
+
+Rerunning the seed with the same `ADMIN_EMAIL` updates that administrator's password. Using a different email creates another administrator account.
 
 Local D1:
 
 ```powershell
-$env:ADMIN_EMAIL = "admin@example.com"
-$env:ADMIN_PASSWORD = "replace-with-a-strong-password"
-pnpm --filter @cadence/api db:seed
-Remove-Item Env:\ADMIN_EMAIL
-Remove-Item Env:\ADMIN_PASSWORD
+$env:ADMIN_EMAIL = Read-Host "Admin email"
+$adminPassword = Read-Host "Admin password" -AsSecureString
+$env:ADMIN_PASSWORD = [System.Net.NetworkCredential]::new("", $adminPassword).Password
+
+try {
+  pnpm --filter @cadence/api db:seed
+} finally {
+  Remove-Item Env:\ADMIN_EMAIL -ErrorAction SilentlyContinue
+  Remove-Item Env:\ADMIN_PASSWORD -ErrorAction SilentlyContinue
+  Remove-Variable adminPassword -ErrorAction SilentlyContinue
+}
 ```
 
 Remote D1:
 
 ```powershell
-$env:ADMIN_EMAIL = "admin@example.com"
-$env:ADMIN_PASSWORD = "replace-with-a-strong-password"
-pnpm --filter @cadence/api db:seed -- --remote
-Remove-Item Env:\ADMIN_EMAIL
-Remove-Item Env:\ADMIN_PASSWORD
+$env:ADMIN_EMAIL = Read-Host "Admin email"
+$adminPassword = Read-Host "Admin password" -AsSecureString
+$env:ADMIN_PASSWORD = [System.Net.NetworkCredential]::new("", $adminPassword).Password
+
+try {
+  pnpm --filter @cadence/api db:seed -- --remote
+} finally {
+  Remove-Item Env:\ADMIN_EMAIL -ErrorAction SilentlyContinue
+  Remove-Item Env:\ADMIN_PASSWORD -ErrorAction SilentlyContinue
+  Remove-Variable adminPassword -ErrorAction SilentlyContinue
+}
 ```
 
 The seed command writes only the hashed password to D1 and does not print the plaintext password or hash.
