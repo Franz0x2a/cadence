@@ -6,6 +6,7 @@ import type { AppBindings } from "../app";
 import { createDb } from "../db/client";
 import { lists, sections } from "../db/schema";
 import { requireAuth } from "../middleware/auth";
+import { hasDuplicateIds } from "./lists";
 
 const createSectionSchema = z.object({
   listId: z.string().min(1),
@@ -34,6 +35,11 @@ export function sectionRoutes() {
 
     const db = createDb(context.env.DB);
     const userId = context.get("userId");
+    const list = await findUserList(db, userId, listId);
+    if (!list) {
+      return context.json({ error: "List not found" }, 404);
+    }
+
     const rows = await db
       .select()
       .from(sections)
@@ -77,7 +83,13 @@ export function sectionRoutes() {
       return context.json({ error: "Invalid section payload" }, 400);
     }
 
-    await createDb(context.env.DB)
+    const db = createDb(context.env.DB);
+    const section = await findUserSection(db, context.get("userId"), context.req.param("id"));
+    if (!section) {
+      return context.json({ error: "Section not found" }, 404);
+    }
+
+    await db
       .update(sections)
       .set({ name: parsed.data.name, updatedAt: new Date().toISOString() })
       .where(and(eq(sections.id, context.req.param("id")), eq(sections.userId, context.get("userId"))));
@@ -89,6 +101,9 @@ export function sectionRoutes() {
     const parsed = reorderSchema.safeParse(await context.req.json().catch(() => null));
     if (!parsed.success) {
       return context.json({ error: "Invalid reorder payload" }, 400);
+    }
+    if (hasDuplicateIds(parsed.data.ids)) {
+      return context.json({ error: "Duplicate ids are not allowed" }, 400);
     }
 
     const db = createDb(context.env.DB);
@@ -130,6 +145,17 @@ async function findUserList(db: ReturnType<typeof createDb>, userId: string, lis
     .select({ id: lists.id })
     .from(lists)
     .where(and(eq(lists.id, listId), eq(lists.userId, userId), isNull(lists.archivedAt)))
+    .limit(1);
+
+  return rows[0] ?? null;
+}
+
+async function findUserSection(db: ReturnType<typeof createDb>, userId: string, sectionId: string) {
+  const rows = await db
+    .select({ id: sections.id, listId: sections.listId })
+    .from(sections)
+    .innerJoin(lists, eq(lists.id, sections.listId))
+    .where(and(eq(sections.id, sectionId), eq(sections.userId, userId), eq(lists.userId, userId), isNull(lists.archivedAt)))
     .limit(1);
 
   return rows[0] ?? null;

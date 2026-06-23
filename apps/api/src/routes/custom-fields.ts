@@ -16,6 +16,36 @@ const createCustomFieldSchema = z.object({
 
 const updateCustomFieldSchema = createCustomFieldSchema.omit({ listId: true });
 
+type CustomFieldType = z.infer<typeof customFieldTypeSchema>;
+
+export function normalizeCustomFieldOptions(input: { type: CustomFieldType; options?: string[] | undefined }):
+  | { success: true; optionsJson: string | null }
+  | { success: false; error: string } {
+  if (input.type !== "single_select") {
+    if (input.options !== undefined && input.options.length > 0) {
+      return { success: false, error: "Only single_select custom fields can define options" };
+    }
+
+    return { success: true, optionsJson: null };
+  }
+
+  if (!input.options || input.options.length === 0) {
+    return { success: false, error: "single_select custom fields require at least one option" };
+  }
+
+  return { success: true, optionsJson: JSON.stringify(input.options) };
+}
+
+export function canChangeCustomFieldType(input: { currentType: CustomFieldType; nextType: CustomFieldType; hasValues: boolean }):
+  | { success: true }
+  | { success: false; error: string } {
+  if (input.hasValues && input.currentType !== input.nextType) {
+    return { success: false, error: "Custom field type cannot be changed while values exist" };
+  }
+
+  return { success: true };
+}
+
 export function customFieldRoutes() {
   const app = new Hono<AppBindings>();
 
@@ -55,6 +85,10 @@ export function customFieldRoutes() {
     if (!list) {
       return context.json({ error: "List not found" }, 404);
     }
+    const options = normalizeCustomFieldOptions({ type: parsed.data.type, options: parsed.data.options });
+    if (!options.success) {
+      return context.json({ error: options.error }, 400);
+    }
 
     const now = new Date().toISOString();
     const id = createId("field");
@@ -64,7 +98,7 @@ export function customFieldRoutes() {
       listId: parsed.data.listId,
       name: parsed.data.name,
       type: parsed.data.type,
-      optionsJson: parsed.data.options ? JSON.stringify(parsed.data.options) : null,
+      optionsJson: options.optionsJson,
       sortOrder: Date.now(),
       createdAt: now,
       updatedAt: now
@@ -79,12 +113,27 @@ export function customFieldRoutes() {
       return context.json({ error: "Invalid custom field payload" }, 400);
     }
 
-    await createDb(context.env.DB)
+    const db = createDb(context.env.DB);
+    const field = await findUserCustomField(db, context.get("userId"), context.req.param("id"));
+    if (!field) {
+      return context.json({ error: "Custom field not found" }, 404);
+    }
+    const options = normalizeCustomFieldOptions({ type: parsed.data.type, options: parsed.data.options });
+    if (!options.success) {
+      return context.json({ error: options.error }, 400);
+    }
+    const hasValues = await hasCustomFieldValues(db, field.id);
+    const typeChange = canChangeCustomFieldType({ currentType: field.type as CustomFieldType, nextType: parsed.data.type, hasValues });
+    if (!typeChange.success) {
+      return context.json({ error: typeChange.error }, 409);
+    }
+
+    await db
       .update(customFieldDefinitions)
       .set({
         name: parsed.data.name,
         type: parsed.data.type,
-        optionsJson: parsed.data.options ? JSON.stringify(parsed.data.options) : null,
+        optionsJson: options.optionsJson,
         updatedAt: new Date().toISOString()
       })
       .where(and(eq(customFieldDefinitions.id, context.req.param("id")), eq(customFieldDefinitions.userId, context.get("userId"))));
@@ -102,7 +151,7 @@ export function customFieldRoutes() {
     const references = await db
       .select({ fieldId: customFieldValues.fieldId })
       .from(customFieldValues)
-      .where(and(eq(customFieldValues.fieldId, field.id), eq(customFieldValues.userId, context.get("userId"))))
+      .where(eq(customFieldValues.fieldId, field.id))
       .limit(1);
     if (references.length > 0) {
       return context.json({ error: "Custom field is in use" }, 409);
@@ -130,10 +179,23 @@ async function findUserList(db: ReturnType<typeof createDb>, userId: string, lis
 
 async function findUserCustomField(db: ReturnType<typeof createDb>, userId: string, fieldId: string) {
   const rows = await db
-    .select({ id: customFieldDefinitions.id })
+    .select({ id: customFieldDefinitions.id, type: customFieldDefinitions.type, listId: customFieldDefinitions.listId })
     .from(customFieldDefinitions)
-    .where(and(eq(customFieldDefinitions.id, fieldId), eq(customFieldDefinitions.userId, userId)))
+    .innerJoin(lists, eq(lists.id, customFieldDefinitions.listId))
+    .where(
+      and(
+        eq(customFieldDefinitions.id, fieldId),
+        eq(customFieldDefinitions.userId, userId),
+        eq(lists.userId, userId),
+        isNull(lists.archivedAt)
+      )
+    )
     .limit(1);
 
   return rows[0] ?? null;
+}
+
+async function hasCustomFieldValues(db: ReturnType<typeof createDb>, fieldId: string): Promise<boolean> {
+  const rows = await db.select({ fieldId: customFieldValues.fieldId }).from(customFieldValues).where(eq(customFieldValues.fieldId, fieldId)).limit(1);
+  return rows.length > 0;
 }

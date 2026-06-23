@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppBindings } from "../app";
 import { createDb } from "../db/client";
-import { tags, taskTags, tasks } from "../db/schema";
+import { tags, taskTags } from "../db/schema";
 import { requireAuth } from "../middleware/auth";
 
 const tagSchema = z.object({
@@ -68,8 +68,7 @@ export function tagRoutes() {
     const references = await db
       .select({ tagId: taskTags.tagId })
       .from(taskTags)
-      .innerJoin(tasks, eq(tasks.id, taskTags.taskId))
-      .where(and(eq(taskTags.tagId, tag.id), eq(tasks.userId, context.get("userId"))))
+      .where(eq(taskTags.tagId, tag.id))
       .limit(1);
     if (references.length > 0) {
       return context.json({ error: "Tag is in use" }, 409);

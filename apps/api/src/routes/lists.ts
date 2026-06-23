@@ -24,6 +24,10 @@ export function normalizeSortOrders(ids: string[]) {
   return ids.map((id, index) => ({ id, sortOrder: (index + 1) * 1000 }));
 }
 
+export function hasDuplicateIds(ids: string[]): boolean {
+  return ids.length !== new Set(ids).size;
+}
+
 export function listRoutes() {
   const app = new Hono<AppBindings>();
 
@@ -104,6 +108,9 @@ export function listRoutes() {
     const parsed = reorderSchema.safeParse(await context.req.json().catch(() => null));
     if (!parsed.success) {
       return context.json({ error: "Invalid reorder payload" }, 400);
+    }
+    if (hasDuplicateIds(parsed.data.ids)) {
+      return context.json({ error: "Duplicate ids are not allowed" }, 400);
     }
 
     const userId = context.get("userId");
