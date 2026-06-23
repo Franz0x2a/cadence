@@ -1350,7 +1350,7 @@ Expected: commit succeeds.
 
 **Files:**
 
-- Create: `apps/api/src/middleware/auth.ts`
+- Reuse existing: `apps/api/src/middleware/auth.ts`
 - Create: `apps/api/src/routes/lists.ts`
 - Create: `apps/api/src/routes/sections.ts`
 - Create: `apps/api/src/routes/tags.ts`
