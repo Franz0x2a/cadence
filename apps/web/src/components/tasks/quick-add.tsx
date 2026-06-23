@@ -15,7 +15,7 @@ export function QuickAdd({ onAdd, placeholder = "添加任务" }: QuickAddProps)
     event.preventDefault();
     const nextTitle = title.trim();
 
-    if (!nextTitle) {
+    if (isSubmitting || !nextTitle) {
       return;
     }
 
@@ -40,11 +40,12 @@ export function QuickAdd({ onAdd, placeholder = "添加任务" }: QuickAddProps)
           value={title}
           onChange={(event) => setTitle(event.target.value)}
           placeholder={placeholder}
+          disabled={isSubmitting}
           className="h-9 min-w-0 flex-1 bg-transparent text-sm text-neutral-950 outline-none placeholder:text-neutral-400"
         />
         <button
           type="submit"
-          disabled={isSubmitting}
+          disabled={isSubmitting || !title.trim()}
           className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-neutral-300 text-neutral-700 transition hover:bg-neutral-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 disabled:cursor-not-allowed disabled:text-neutral-400"
           aria-label="新增任务"
         >
@@ -52,7 +53,7 @@ export function QuickAdd({ onAdd, placeholder = "添加任务" }: QuickAddProps)
         </button>
       </form>
       {error ? (
-        <p role="alert" className="border-b border-red-100 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <p role="alert" className="min-w-0 break-words border-b border-red-100 bg-red-50 px-3 py-2 text-sm text-red-700">
           {error}
         </p>
       ) : null}

@@ -69,7 +69,7 @@ interface TaskListStateProps {
 function TaskListState({ tasks, isLoading, isError, error, emptyLabel }: TaskListStateProps) {
   if (isLoading) {
     return (
-      <div className="flex min-h-32 items-center justify-center border-y border-neutral-200 text-sm text-neutral-500">
+      <div className="flex min-h-32 min-w-0 items-center justify-center border-y border-neutral-200 px-3 text-center text-sm text-neutral-500">
         正在加载任务
       </div>
     );
@@ -77,7 +77,10 @@ function TaskListState({ tasks, isLoading, isError, error, emptyLabel }: TaskLis
 
   if (isError) {
     return (
-      <div role="alert" className="flex min-h-32 items-center justify-center border-y border-red-100 bg-red-50 text-sm text-red-700">
+      <div
+        role="alert"
+        className="flex min-h-32 min-w-0 items-center justify-center break-words border-y border-red-100 bg-red-50 px-3 text-center text-sm text-red-700"
+      >
         {error?.message ?? "任务加载失败"}
       </div>
     );

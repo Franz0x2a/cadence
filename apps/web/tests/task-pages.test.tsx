@@ -1,7 +1,7 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { TaskListItem } from "../src/components/tasks/task-list";
@@ -11,8 +11,14 @@ import { TodayPage } from "../src/pages/today-page";
 import { UpcomingPage } from "../src/pages/upcoming-page";
 
 describe("task pages", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-06-23T12:00:00"));
+  });
+
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -31,7 +37,8 @@ describe("task pages", () => {
   });
 
   it("posts a today quick-add task with today's due date and refetches the task query", async () => {
-    const today = formatLocalDate(new Date());
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const today = "2026-06-23";
     let readCount = 0;
     const fetchMock = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
@@ -54,8 +61,8 @@ describe("task pages", () => {
 
     expect(await screen.findByText("暂无任务")).toBeInTheDocument();
 
-    await userEvent.type(screen.getByLabelText("添加任务"), "接口新增任务");
-    await userEvent.click(screen.getByRole("button", { name: "新增任务" }));
+    await user.type(screen.getByLabelText("添加任务"), "接口新增任务");
+    await user.click(screen.getByRole("button", { name: "新增任务" }));
 
     await waitFor(() => {
       expect(getPostedBody(fetchMock)).toEqual({
@@ -69,7 +76,7 @@ describe("task pages", () => {
   });
 
   it("renders upcoming tasks from the API using today's date as the base", async () => {
-    const today = formatLocalDate(new Date());
+    const today = "2026-06-23";
     const fetchMock = vi.spyOn(window, "fetch").mockResolvedValue(
       jsonResponse({
         tasks: [task({ id: "task-upcoming", title: "接口返回的最近任务", dueDate: today })]
@@ -86,7 +93,54 @@ describe("task pages", () => {
     );
   });
 
+  it("locks quick-add while a task is being created", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let postCount = 0;
+    const createTaskRequest = deferred<Response>();
+    vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+
+      if (url === "/api/tasks?view=inbox") {
+        return jsonResponse({ tasks: [] });
+      }
+
+      if (url === "/api/tasks" && init?.method === "POST") {
+        postCount += 1;
+        return createTaskRequest.promise;
+      }
+
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    renderWithQueryClient(<InboxPage />);
+
+    expect(await screen.findByText("暂无任务")).toBeInTheDocument();
+
+    const input = screen.getByLabelText("添加任务");
+    const submitButton = screen.getByRole("button", { name: "新增任务" });
+
+    expect(submitButton).toBeDisabled();
+
+    await user.type(input, "请求中的任务");
+    expect(submitButton).toBeEnabled();
+
+    await user.click(submitButton);
+
+    await waitFor(() => {
+      expect(postCount).toBe(1);
+    });
+    expect(input).toBeDisabled();
+    expect(submitButton).toBeDisabled();
+
+    await user.click(input);
+    await user.keyboard("{Enter}");
+    expect(postCount).toBe(1);
+
+    createTaskRequest.resolve(jsonResponse({ id: "task-created" }, 201));
+  });
+
   it("shows the quick-add API error and keeps the typed title", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const fetchMock = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
 
@@ -105,19 +159,20 @@ describe("task pages", () => {
 
     expect(await screen.findByText("暂无任务")).toBeInTheDocument();
 
-    await userEvent.type(screen.getByLabelText("添加任务"), "保留的任务标题");
-    await userEvent.click(screen.getByRole("button", { name: "新增任务" }));
+    await user.type(screen.getByLabelText("添加任务"), "保留的任务标题");
+    await user.click(screen.getByRole("button", { name: "新增任务" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Unable to create task");
     expect(screen.getByLabelText("添加任务")).toHaveValue("保留的任务标题");
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("posts list quick-add tasks with the current list id", async () => {
+  it("posts list quick-add tasks with the current dynamic list id", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const fetchMock = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
 
-      if (url === "/api/tasks?listId=personal") {
+      if (url === "/api/tasks?listId=team-alpha") {
         return jsonResponse({ tasks: [] });
       }
 
@@ -132,21 +187,25 @@ describe("task pages", () => {
       <Routes>
         <Route path="/app/lists/:listId" element={<ListPage />} />
       </Routes>,
-      "/app/lists/personal"
+      "/app/lists/team-alpha"
     );
 
     expect(await screen.findByText("这个清单暂无任务")).toBeInTheDocument();
 
-    await userEvent.type(screen.getByLabelText("添加任务"), "个人清单任务");
-    await userEvent.click(screen.getByRole("button", { name: "新增任务" }));
+    await user.type(screen.getByLabelText("添加任务"), "个人清单任务");
+    await user.click(screen.getByRole("button", { name: "新增任务" }));
 
     await waitFor(() => {
       expect(getPostedBody(fetchMock)).toEqual({
         title: "个人清单任务",
         priority: "none",
-        listId: "personal"
+        listId: "team-alpha"
       });
     });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/tasks?listId=team-alpha",
+      expect.objectContaining({ credentials: "include" })
+    );
   });
 });
 
@@ -195,10 +254,13 @@ function getPostedBody(fetchMock: { mock: { calls: Array<Parameters<typeof fetch
   return JSON.parse(String(postCall?.[1]?.body));
 }
 
-function formatLocalDate(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((promiseResolve, promiseReject) => {
+    resolve = promiseResolve;
+    reject = promiseReject;
+  });
 
-  return `${year}-${month}-${day}`;
+  return { promise, resolve, reject };
 }
