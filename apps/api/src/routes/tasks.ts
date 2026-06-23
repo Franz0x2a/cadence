@@ -30,8 +30,12 @@ export function taskRoutes() {
       return context.json({ error: "Invalid task payload" }, 400);
     }
 
-    const result = await createTask(context.env, context.get("userId"), parsed.data);
-    return context.json(result, 201);
+    try {
+      const result = await createTask(context.env, context.get("userId"), parsed.data);
+      return context.json(result, 201);
+    } catch (error) {
+      return handleTaskServiceError(context, error);
+    }
   });
 
   app.post("/reorder", async (context) => {

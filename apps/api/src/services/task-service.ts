@@ -1,7 +1,7 @@
-import { createId, type CreateTaskInput, type RepeatRuleInput } from "@cadence/shared";
+import { createId, repeatRuleSchema, type CreateTaskInput, type RepeatRuleInput } from "@cadence/shared";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { createDb } from "../db/client";
-import { repeatRules, tasks } from "../db/schema";
+import { lists, repeatRules, sections, tasks } from "../db/schema";
 import type { Env } from "../env";
 import { computeNextTaskDueDate } from "./repeat-service";
 
@@ -22,6 +22,7 @@ export type ReorderTasksInput = {
 
 type TaskRow = typeof tasks.$inferSelect;
 type RepeatRuleRow = typeof repeatRules.$inferSelect;
+type SectionLookupRow = Pick<typeof sections.$inferSelect, "id" | "listId">;
 
 export function buildSortUpdates(orderedTaskIds: string[]) {
   return orderedTaskIds.map((id, index) => ({ id, sortOrder: (index + 1) * 1000 }));
@@ -31,12 +32,32 @@ export async function createTask(env: Env, userId: string, input: CreateTaskInpu
   const now = new Date().toISOString();
   const id = createId("task");
   const db = createDb(env.DB);
+  const listId = input.listId ?? null;
+  const sectionId = input.sectionId ?? null;
+
+  if (sectionId && !listId) {
+    throw new TaskServiceError("Section must belong to the selected list", 400);
+  }
+
+  if (listId) {
+    const list = await findUserList(db, userId, listId);
+    if (!list) {
+      throw new TaskServiceError("List not found", 404);
+    }
+  }
+
+  if (sectionId && listId) {
+    const section = await findUserSection(db, userId, sectionId);
+    if (!section || section.listId !== listId) {
+      throw new TaskServiceError("Section must belong to the selected list", 400);
+    }
+  }
 
   await db.insert(tasks).values({
     id,
     userId,
-    listId: input.listId ?? null,
-    sectionId: input.sectionId ?? null,
+    listId,
+    sectionId,
     title: input.title,
     notes: input.notes ?? null,
     status: "open",
@@ -61,52 +82,23 @@ export async function completeTask(env: Env, userId: string, taskId: string) {
   if (!task) {
     throw new TaskServiceError("Task not found", 404);
   }
+  if (task.status !== "open") {
+    throw new TaskServiceError("Task is already completed", 400);
+  }
 
   const completedAt = new Date().toISOString();
+  const nextTaskValues = await buildNextTaskValues(db, env, userId, task, completedAt);
+
   await db
     .update(tasks)
     .set({ status: "completed", completedAt, updatedAt: completedAt })
-    .where(and(eq(tasks.id, taskId), eq(tasks.userId, userId), isNull(tasks.deletedAt)));
+    .where(and(eq(tasks.id, taskId), eq(tasks.userId, userId), eq(tasks.status, "open"), isNull(tasks.deletedAt)));
 
-  if (!task.repeatRuleId) {
-    return { id: taskId, nextTaskId: null };
+  if (nextTaskValues) {
+    await db.insert(tasks).values(nextTaskValues);
   }
 
-  const repeatRule = await findRepeatRule(db, userId, task.repeatRuleId);
-  if (!repeatRule) {
-    return { id: taskId, nextTaskId: null };
-  }
-
-  const ruleInput = toRepeatRuleInput(repeatRule);
-  const nextTaskId = createId("task");
-  const nextDueDate = computeNextTaskDueDate({
-    mode: ruleInput.mode,
-    dueDate: task.dueDate,
-    completedAt,
-    rule: ruleInput
-  });
-
-  await db.insert(tasks).values({
-    id: nextTaskId,
-    userId,
-    listId: task.listId,
-    sectionId: task.sectionId,
-    title: task.title,
-    notes: task.notes,
-    status: "open",
-    priority: task.priority,
-    dueDate: nextDueDate,
-    startAt: null,
-    reminderAt: null,
-    completedAt: null,
-    sortOrder: Date.now(),
-    repeatRuleId: task.repeatRuleId,
-    createdAt: completedAt,
-    updatedAt: completedAt,
-    deletedAt: null
-  });
-
-  return { id: taskId, nextTaskId };
+  return { id: taskId, nextTaskId: nextTaskValues?.id ?? null };
 }
 
 export async function reopenTask(env: Env, userId: string, taskId: string) {
@@ -114,6 +106,9 @@ export async function reopenTask(env: Env, userId: string, taskId: string) {
   const task = await findCurrentUserTask(db, userId, taskId);
   if (!task) {
     throw new TaskServiceError("Task not found", 404);
+  }
+  if (task.repeatRuleId && task.status === "completed") {
+    throw new TaskServiceError("Repeating tasks cannot be reopened after completion", 400);
   }
 
   await db
@@ -155,6 +150,12 @@ export async function reorderTasks(env: Env, userId: string, input: ReorderTasks
     throw new TaskServiceError("Tasks must belong to the same list and section", 400);
   }
 
+  const containerTasks = await findTasksInContainer(db, userId, input.listId, input.sectionId);
+  const orderedSet = new Set(input.orderedTaskIds);
+  if (containerTasks.length !== input.orderedTaskIds.length || containerTasks.some((task) => !orderedSet.has(task.id))) {
+    throw new TaskServiceError("Reorder must include every task in the section", 400);
+  }
+
   const now = new Date().toISOString();
   for (const item of buildSortUpdates(input.orderedTaskIds)) {
     await db
@@ -162,6 +163,89 @@ export async function reorderTasks(env: Env, userId: string, input: ReorderTasks
       .set({ sortOrder: item.sortOrder, updatedAt: now })
       .where(and(eq(tasks.id, item.id), eq(tasks.userId, userId), isNull(tasks.deletedAt)));
   }
+}
+
+async function buildNextTaskValues(
+  db: ReturnType<typeof createDb>,
+  env: Env,
+  userId: string,
+  task: TaskRow,
+  completedAt: string
+): Promise<(typeof tasks.$inferInsert) | null> {
+  if (!task.repeatRuleId) {
+    return null;
+  }
+
+  const repeatRule = await findRepeatRule(db, userId, task.repeatRuleId);
+  if (!repeatRule) {
+    return null;
+  }
+
+  const ruleInput = toRepeatRuleInput(repeatRule);
+  const nextTaskId = createId("task");
+  const nextDueDate = computeNextTaskDueDate({
+    mode: ruleInput.mode,
+    dueDate: task.dueDate,
+    completedAt,
+    rule: ruleInput,
+    timeZone: env.APP_TIMEZONE
+  });
+
+  return {
+    id: nextTaskId,
+    userId,
+    listId: task.listId,
+    sectionId: task.sectionId,
+    title: task.title,
+    notes: task.notes,
+    status: "open",
+    priority: task.priority,
+    dueDate: nextDueDate,
+    startAt: null,
+    reminderAt: null,
+    completedAt: null,
+    sortOrder: Date.now(),
+    repeatRuleId: task.repeatRuleId,
+    createdAt: completedAt,
+    updatedAt: completedAt,
+    deletedAt: null
+  };
+}
+
+async function findUserList(db: ReturnType<typeof createDb>, userId: string, listId: string) {
+  const rows = await db
+    .select({ id: lists.id })
+    .from(lists)
+    .where(and(eq(lists.id, listId), eq(lists.userId, userId), isNull(lists.archivedAt)))
+    .limit(1);
+
+  return rows[0] ?? null;
+}
+
+async function findUserSection(
+  db: ReturnType<typeof createDb>,
+  userId: string,
+  sectionId: string
+): Promise<SectionLookupRow | null> {
+  const rows = await db
+    .select({ id: sections.id, listId: sections.listId })
+    .from(sections)
+    .where(and(eq(sections.id, sectionId), eq(sections.userId, userId)))
+    .limit(1);
+
+  return rows[0] ?? null;
+}
+
+async function findTasksInContainer(
+  db: ReturnType<typeof createDb>,
+  userId: string,
+  listId: string | null,
+  sectionId: string | null
+): Promise<Array<{ id: string }>> {
+  return db
+    .select({ id: tasks.id })
+    .from(tasks)
+    .where(and(eq(tasks.userId, userId), compareTaskListId(listId), compareTaskSectionId(sectionId), isNull(tasks.deletedAt)));
 }
 
 async function findCurrentUserTask(db: ReturnType<typeof createDb>, userId: string, taskId: string): Promise<TaskRow | null> {
@@ -203,6 +287,11 @@ function toRepeatRuleInput(rule: RepeatRuleRow): RepeatRuleInput {
     input.dayOfMonth = rule.dayOfMonth;
   }
 
+  const parsed = repeatRuleSchema.safeParse(input);
+  if (!parsed.success) {
+    throw new TaskServiceError("Invalid repeat rule", 400);
+  }
+
   return input;
 }
 
@@ -211,6 +300,18 @@ function parseDaysOfWeek(value: string | null): number[] | undefined {
     return undefined;
   }
 
-  const parsed = JSON.parse(value) as unknown;
-  return Array.isArray(parsed) ? parsed.filter((day): day is number => typeof day === "number") : undefined;
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((day): day is number => typeof day === "number") : undefined;
+  } catch {
+    throw new TaskServiceError("Invalid repeat rule", 400);
+  }
+}
+
+function compareTaskListId(value: string | null) {
+  return value === null ? isNull(tasks.listId) : eq(tasks.listId, value);
+}
+
+function compareTaskSectionId(value: string | null) {
+  return value === null ? isNull(tasks.sectionId) : eq(tasks.sectionId, value);
 }

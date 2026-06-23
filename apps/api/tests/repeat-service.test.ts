@@ -12,6 +12,23 @@ describe("getRepeatBaseDate", () => {
     ).toBe("2026-06-23");
   });
 
+  it("uses application timezone for after_completion base date", () => {
+    const getBaseDate = getRepeatBaseDate as typeof getRepeatBaseDate & {
+      (input: Parameters<typeof getRepeatBaseDate>[0], timeZone: string): string;
+    };
+
+    expect(
+      getBaseDate(
+        {
+          mode: "after_completion",
+          dueDate: "2026-06-20",
+          completedAt: "2026-06-22T16:30:00.000Z"
+        },
+        "Asia/Shanghai"
+      )
+    ).toBe("2026-06-23");
+  });
+
   it("uses due date for by_schedule", () => {
     expect(
       getRepeatBaseDate({

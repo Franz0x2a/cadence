@@ -10,6 +10,73 @@ type QueryCall = {
   limit?: number;
 };
 
+function createTaskRow(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: "task_1",
+    userId: "usr_1",
+    listId: "list_1",
+    sectionId: "sec_1",
+    title: "Water plants",
+    notes: "Kitchen first",
+    status: "open",
+    priority: "low",
+    dueDate: "2026-06-20",
+    startAt: null,
+    reminderAt: null,
+    completedAt: null,
+    sortOrder: 1000,
+    repeatRuleId: null,
+    createdAt: "2026-06-01T00:00:00.000Z",
+    updatedAt: "2026-06-01T00:00:00.000Z",
+    deletedAt: null,
+    ...overrides
+  };
+}
+
+function createRepeatRuleRow(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: "rr_1",
+    userId: "usr_1",
+    mode: "by_schedule",
+    frequency: "daily",
+    interval: 7,
+    daysOfWeekJson: null,
+    dayOfMonth: null,
+    isMonthEnd: false,
+    createdAt: "2026-06-01T00:00:00.000Z",
+    updatedAt: "2026-06-01T00:00:00.000Z",
+    ...overrides
+  };
+}
+
+function conditionHasColumnValue(condition: unknown, columnName: string, value: unknown): boolean {
+  const seen = new WeakSet<object>();
+  let foundColumn = false;
+  let foundValue = false;
+
+  function visit(node: unknown): void {
+    if (node === null || typeof node !== "object" || seen.has(node)) {
+      return;
+    }
+    seen.add(node);
+
+    const record = node as Record<string, unknown>;
+    if (record.name === columnName) {
+      foundColumn = true;
+    }
+    if (record.value === value) {
+      foundValue = true;
+    }
+
+    for (const child of Object.values(record)) {
+      visit(child);
+    }
+  }
+
+  visit(condition);
+  return foundColumn && foundValue;
+}
+
 const dbState = vi.hoisted(() => ({
   queryResults: [] as QueryResult[],
   queryCalls: [] as QueryCall[],
@@ -186,11 +253,36 @@ describe("reorderTasks", () => {
 
     expect(dbState.updates).toHaveLength(0);
   });
+
+  it("rejects partial reorder payloads for a section", async () => {
+    const { reorderTasks } = await import("../src/services/task-service");
+    dbState.setQueryResults([
+      [{ id: "task_1", listId: "list_1", sectionId: "sec_1" }],
+      [
+        { id: "task_1", listId: "list_1", sectionId: "sec_1" },
+        { id: "task_2", listId: "list_1", sectionId: "sec_1" }
+      ]
+    ]);
+
+    await expect(
+      reorderTasks({ DB: {} as D1Database } as never, "usr_1", {
+        listId: "list_1",
+        sectionId: "sec_1",
+        orderedTaskIds: ["task_1"]
+      })
+    ).rejects.toMatchObject({
+      message: "Reorder must include every task in the section",
+      status: 400
+    });
+
+    expect(dbState.updates).toHaveLength(0);
+  });
 });
 
 describe("task service CRUD", () => {
   it("creates an open task scoped to the current user", async () => {
     const { createTask } = await import("../src/services/task-service");
+    dbState.setQueryResults([[{ id: "list_1" }]]);
 
     const result = await createTask(env, "usr_1", {
       listId: "list_1",
@@ -217,6 +309,48 @@ describe("task service CRUD", () => {
     });
   });
 
+  it("rejects unknown lists when creating a task", async () => {
+    const { createTask } = await import("../src/services/task-service");
+    dbState.setQueryResults([[]]);
+
+    await expect(
+      createTask(env, "usr_1", {
+        listId: "list_missing",
+        sectionId: null,
+        title: "Write plan",
+        priority: "medium",
+        dueDate: null,
+        reminderAt: null
+      })
+    ).rejects.toMatchObject({
+      message: "List not found",
+      status: 404
+    });
+
+    expect(dbState.inserts).toHaveLength(0);
+  });
+
+  it("rejects sections outside the selected list when creating a task", async () => {
+    const { createTask } = await import("../src/services/task-service");
+    dbState.setQueryResults([[{ id: "list_1" }], [{ id: "sec_2", listId: "list_2" }]]);
+
+    await expect(
+      createTask(env, "usr_1", {
+        listId: "list_1",
+        sectionId: "sec_2",
+        title: "Write plan",
+        priority: "medium",
+        dueDate: null,
+        reminderAt: null
+      })
+    ).rejects.toMatchObject({
+      message: "Section must belong to the selected list",
+      status: 400
+    });
+
+    expect(dbState.inserts).toHaveLength(0);
+  });
+
   it("returns not found when completing a missing task", async () => {
     const { completeTask } = await import("../src/services/task-service");
     dbState.setQueryResults([[]]);
@@ -233,41 +367,8 @@ describe("task service CRUD", () => {
   it("completes a repeating task and inserts the next open task", async () => {
     const { completeTask } = await import("../src/services/task-service");
     dbState.setQueryResults([
-      [
-        {
-          id: "task_1",
-          userId: "usr_1",
-          listId: "list_1",
-          sectionId: "sec_1",
-          title: "Water plants",
-          notes: "Kitchen first",
-          status: "open",
-          priority: "low",
-          dueDate: "2026-06-20",
-          startAt: null,
-          reminderAt: null,
-          completedAt: null,
-          sortOrder: 1000,
-          repeatRuleId: "rr_1",
-          createdAt: "2026-06-01T00:00:00.000Z",
-          updatedAt: "2026-06-01T00:00:00.000Z",
-          deletedAt: null
-        }
-      ],
-      [
-        {
-          id: "rr_1",
-          userId: "usr_1",
-          mode: "by_schedule",
-          frequency: "daily",
-          interval: 7,
-          daysOfWeekJson: null,
-          dayOfMonth: null,
-          isMonthEnd: false,
-          createdAt: "2026-06-01T00:00:00.000Z",
-          updatedAt: "2026-06-01T00:00:00.000Z"
-        }
-      ]
+      [createTaskRow({ repeatRuleId: "rr_1" })],
+      [createRepeatRuleRow()]
     ]);
 
     const result = await completeTask(env, "usr_1", "task_1");
@@ -277,6 +378,7 @@ describe("task service CRUD", () => {
     expect(dbState.updates[0]?.values).toMatchObject({
       status: "completed"
     });
+    expect(conditionHasColumnValue(dbState.updates[0]?.where, "status", "open")).toBe(true);
     expect(dbState.inserts).toHaveLength(1);
     expect(dbState.inserts[0]?.values).toMatchObject({
       id: result.nextTaskId,
@@ -292,6 +394,43 @@ describe("task service CRUD", () => {
       completedAt: null,
       deletedAt: null
     });
+  });
+
+  it("rejects completing an already completed repeating task without inserting the next task", async () => {
+    const { completeTask } = await import("../src/services/task-service");
+    dbState.setQueryResults([
+      [
+        createTaskRow({
+          status: "completed",
+          completedAt: "2026-06-23T10:00:00.000Z",
+          repeatRuleId: "rr_1"
+        })
+      ]
+    ]);
+
+    await expect(completeTask(env, "usr_1", "task_1")).rejects.toMatchObject({
+      message: "Task is already completed",
+      status: 400
+    });
+
+    expect(dbState.updates).toHaveLength(0);
+    expect(dbState.inserts).toHaveLength(0);
+  });
+
+  it("rejects invalid repeat rules before updating the completed task", async () => {
+    const { completeTask } = await import("../src/services/task-service");
+    dbState.setQueryResults([
+      [createTaskRow({ repeatRuleId: "rr_1" })],
+      [createRepeatRuleRow({ frequency: "weekly", daysOfWeekJson: "not json" })]
+    ]);
+
+    await expect(completeTask(env, "usr_1", "task_1")).rejects.toMatchObject({
+      message: "Invalid repeat rule",
+      status: 400
+    });
+
+    expect(dbState.updates).toHaveLength(0);
+    expect(dbState.inserts).toHaveLength(0);
   });
 
   it("reopens a task by clearing completion fields", async () => {
@@ -327,6 +466,26 @@ describe("task service CRUD", () => {
       status: "open",
       completedAt: null
     });
+  });
+
+  it("rejects reopening completed repeating tasks", async () => {
+    const { reopenTask } = await import("../src/services/task-service");
+    dbState.setQueryResults([
+      [
+        createTaskRow({
+          status: "completed",
+          completedAt: "2026-06-23T10:00:00.000Z",
+          repeatRuleId: "rr_1"
+        })
+      ]
+    ]);
+
+    await expect(reopenTask(env, "usr_1", "task_1")).rejects.toMatchObject({
+      message: "Repeating tasks cannot be reopened after completion",
+      status: 400
+    });
+
+    expect(dbState.updates).toHaveLength(0);
   });
 
   it("soft deletes a task", async () => {
@@ -368,6 +527,23 @@ describe("task service CRUD", () => {
 });
 
 describe("task routes", () => {
+  it("returns 404 from task creation when list does not belong to the user", async () => {
+    dbState.setQueryResults([[]]);
+
+    const response = await apiRequest("/api/tasks", {
+      method: "POST",
+      body: JSON.stringify({
+        listId: "list_missing",
+        title: "Write plan",
+        priority: "medium"
+      })
+    });
+
+    await expect(response.json()).resolves.toEqual({ error: "List not found" });
+    expect(response.status).toBe(404);
+    expect(dbState.inserts).toHaveLength(0);
+  });
+
   it("returns 400 when reorder task ids contain duplicates", async () => {
     const response = await apiRequest("/api/tasks/reorder", {
       method: "POST",
