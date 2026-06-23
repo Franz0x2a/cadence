@@ -9,13 +9,20 @@ Do not commit real Worker secrets or tokens. Store secrets with `wrangler secret
 ```powershell
 cd D:\project\cadence
 pnpm --filter @cadence/api exec wrangler d1 create cadence
-pnpm --filter @cadence/api db:migrate:remote
 ```
 
 Copy the returned D1 `database_id` into `apps/api/wrangler.toml`, replacing the placeholder:
 
 ```toml
 database_id = "00000000-0000-0000-0000-000000000000"
+```
+
+The D1 `database_id` is not a secret and can be committed. Do not invent one; use the value returned by Cloudflare.
+
+Then run the remote migration:
+
+```powershell
+pnpm --filter @cadence/api db:migrate:remote
 ```
 
 ## Worker Secrets
@@ -47,4 +54,6 @@ Configure Cloudflare Pages:
 
 - Build command: `pnpm --filter @cadence/web build`
 - Build output directory: `apps/web/dist`
-- Environment variable: `VITE_API_BASE_URL` set to the Worker URL if cross-origin is used.
+- The current web app calls same-origin `/api/*` routes, for example `/api/auth/login`.
+- Configure a Cloudflare route, Pages Function proxy, reverse proxy, or equivalent routing so requests under the Pages domain at `/api/*` are forwarded to the Worker.
+- If a future deployment should call a cross-origin Worker URL directly, first implement and test web support for a configurable API base URL such as `VITE_API_BASE_URL`.
