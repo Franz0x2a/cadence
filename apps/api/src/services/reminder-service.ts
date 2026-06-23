@@ -3,6 +3,7 @@ import type { Notifier } from "./notifier";
 import { TelegramNotifier } from "./telegram-notifier";
 
 const MAX_REMINDER_ATTEMPTS = 3;
+const REMINDER_CLAIM_LEASE_MS = 10 * 60 * 1000;
 const REMINDER_CHANNEL = "telegram";
 
 export interface ReminderDecisionInput {
@@ -146,6 +147,7 @@ export async function scanDueReminders(env: Env, notifier: Notifier, now = new D
 }
 
 async function claimReminderDelivery(env: Env, input: ClaimReminderInput): Promise<string | null> {
+  const leaseCutoff = new Date(new Date(input.now).getTime() - REMINDER_CLAIM_LEASE_MS).toISOString();
   const result = await env.DB.prepare(
     `
       insert into reminder_deliveries (
@@ -165,9 +167,10 @@ async function claimReminderDelivery(env: Env, input: ClaimReminderInput): Promi
         status = excluded.status,
         attempt_count = reminder_deliveries.attempt_count + 1,
         last_error = null,
-        sent_at = null
+        sent_at = null,
+        created_at = excluded.created_at
       where reminder_deliveries.status != ?
-        and reminder_deliveries.status != ?
+        and (reminder_deliveries.status != ? or reminder_deliveries.created_at < ?)
         and reminder_deliveries.attempt_count < ?
       returning id
     `
@@ -183,8 +186,9 @@ async function claimReminderDelivery(env: Env, input: ClaimReminderInput): Promi
       null,
       null,
       input.now,
-      "pending",
       "sent",
+      "pending",
+      leaseCutoff,
       MAX_REMINDER_ATTEMPTS
     )
     .all<{ id: string }>();

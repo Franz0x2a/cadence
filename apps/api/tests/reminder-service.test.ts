@@ -15,6 +15,7 @@ interface ReminderTestRow {
   deliveryId: string | null;
   deliveryStatus: string | null;
   attemptCount: number | null;
+  createdAt: string | null;
 }
 
 function decisionInput(overrides: Partial<Parameters<typeof shouldSendReminder>[0]> = {}) {
@@ -42,6 +43,7 @@ function reminderRow(overrides: Partial<ReminderTestRow> = {}): ReminderTestRow 
     deliveryId: null,
     deliveryStatus: null,
     attemptCount: 0,
+    createdAt: null,
     ...overrides
   };
 }
@@ -56,6 +58,38 @@ function taskIdFromBinds(binds: unknown[]) {
 
 function deliveryIdFromBinds(binds: unknown[]) {
   return String(binds.find((bind) => typeof bind === "string" && bind.startsWith("delivery_")) ?? "unknown_delivery");
+}
+
+function reminderAtFromBinds(binds: unknown[]) {
+  return String(binds.find((bind) => bind === "2026-06-23T09:59:00.000Z") ?? "unknown_reminder_at");
+}
+
+function findExistingDelivery(rows: ReminderTestRow[], binds: unknown[]) {
+  const taskId = taskIdFromBinds(binds);
+  const reminderAt = reminderAtFromBinds(binds);
+  return rows.find((row) => row.id === taskId && row.reminderAt === reminderAt && row.deliveryId !== null);
+}
+
+function claimAllowedBySql(sql: string, binds: unknown[], existing: ReminderTestRow | undefined) {
+  if (!existing) {
+    return true;
+  }
+  if (existing.deliveryStatus === "sent" || (existing.attemptCount ?? 0) >= 3) {
+    return false;
+  }
+  if (existing.deliveryStatus !== "pending") {
+    return true;
+  }
+  const normalized = normalizeSql(sql);
+  const createdAtIndex = normalized.indexOf("reminder_deliveries.created_at");
+  if (createdAtIndex === -1) {
+    return false;
+  }
+  const isoBinds = binds.filter(
+    (bind) => typeof bind === "string" && /^\d{4}-\d{2}-\d{2}t\d{2}:\d{2}:\d{2}\.\d{3}z$/i.test(bind)
+  );
+  const leaseCutoff = isoBinds[isoBinds.length - 1];
+  return typeof leaseCutoff === "string" && existing.createdAt !== null && existing.createdAt < leaseCutoff;
 }
 
 function statusFromBinds(binds: unknown[]) {
@@ -102,6 +136,10 @@ function createD1Mock(input: {
                 const taskId = taskIdFromBinds(binds);
                 calls.push({ kind: "claim", sql, binds, method: "all" });
                 events.push(`claim:${taskId}`);
+                const existing = findExistingDelivery(input.rows, binds);
+                if (!claimAllowedBySql(sql, binds, existing)) {
+                  return { results: [] };
+                }
                 const claim = input.claims?.[claimIndex++] ?? { results: [{ id: `delivery_${claimIndex}` }] };
                 if (claim.error) {
                   throw claim.error;
@@ -202,12 +240,67 @@ describe("scanDueReminders", () => {
     expect(events).toEqual(["query", "claim:task_1", "send:task_1", "final:sent:delivery_1"]);
     const claim = calls.find((call) => call.kind === "claim");
     expect(normalizeSql(claim?.sql ?? "")).toContain(
-      "where reminder_deliveries.status != ? and reminder_deliveries.status != ? and reminder_deliveries.attempt_count < ? returning id"
+      "where reminder_deliveries.status != ? and (reminder_deliveries.status != ? or reminder_deliveries.created_at < ?) and reminder_deliveries.attempt_count < ? returning id"
     );
-    expect(claim?.binds).toEqual(expect.arrayContaining(["pending", "sent", 3]));
+    expect(claim?.binds).toEqual(expect.arrayContaining(["sent", "pending", "2026-06-23T09:50:00.000Z", 3]));
     const final = calls.find((call) => call.kind === "final");
     expect(normalizeSql(final?.sql ?? "")).toContain("update reminder_deliveries");
     expect(final?.binds).toEqual(expect.arrayContaining(["sent", "delivery_1", now]));
+  });
+
+  it("does not send when an existing pending claim is still within the lease", async () => {
+    const events: string[] = [];
+    const { db, calls } = createD1Mock({
+      rows: [
+        reminderRow({
+          deliveryId: "delivery_1",
+          deliveryStatus: "pending",
+          attemptCount: 1,
+          createdAt: "2026-06-23T09:55:00.000Z"
+        })
+      ],
+      events
+    });
+    const notifier: Notifier = { send: vi.fn(async () => undefined) };
+
+    await scanDueReminders({ DB: db } as never, notifier, now);
+
+    expect(events).toEqual(["query", "claim:task_1"]);
+    expect(notifier.send).not.toHaveBeenCalled();
+    expect(calls.filter((call) => call.kind === "final")).toHaveLength(0);
+  });
+
+  it("reclaims stale pending deliveries, sends the reminder, and records sent", async () => {
+    const events: string[] = [];
+    const { db, calls } = createD1Mock({
+      rows: [
+        reminderRow({
+          deliveryId: "delivery_1",
+          deliveryStatus: "pending",
+          attemptCount: 1,
+          createdAt: "2026-06-23T09:49:59.000Z"
+        })
+      ],
+      events,
+      claims: [{ results: [{ id: "delivery_1" }] }],
+      finals: [{ expectedStatus: "sent" }]
+    });
+    const notifier: Notifier = {
+      send: vi.fn(async () => {
+        events.push("send:task_1");
+      })
+    };
+
+    await scanDueReminders({ DB: db } as never, notifier, now);
+
+    expect(events).toEqual(["query", "claim:task_1", "send:task_1", "final:sent:delivery_1"]);
+    expect(notifier.send).toHaveBeenCalledWith({
+      title: "Water plants",
+      body: "Kitchen first"
+    });
+    const claim = calls.find((call) => call.kind === "claim");
+    expect(normalizeSql(claim?.sql ?? "")).toContain("reminder_deliveries.created_at");
+    expect(claim?.binds).toEqual(expect.arrayContaining(["2026-06-23T09:50:00.000Z"]));
   });
 
   it("does not mark failed when sent status write fails and continues scanning later rows", async () => {
