@@ -89,10 +89,15 @@ export async function completeTask(env: Env, userId: string, taskId: string) {
   const completedAt = new Date().toISOString();
   const nextTaskValues = await buildNextTaskValues(db, env, userId, task, completedAt);
 
-  await db
+  const updatedTasks = await db
     .update(tasks)
     .set({ status: "completed", completedAt, updatedAt: completedAt })
-    .where(and(eq(tasks.id, taskId), eq(tasks.userId, userId), eq(tasks.status, "open"), isNull(tasks.deletedAt)));
+    .where(and(eq(tasks.id, taskId), eq(tasks.userId, userId), eq(tasks.status, "open"), isNull(tasks.deletedAt)))
+    .returning({ id: tasks.id });
+
+  if (updatedTasks.length === 0) {
+    throw new TaskServiceError("Task is already completed", 400);
+  }
 
   if (nextTaskValues) {
     await db.insert(tasks).values(nextTaskValues);
@@ -302,7 +307,13 @@ function parseDaysOfWeek(value: string | null): number[] | undefined {
 
   try {
     const parsed = JSON.parse(value) as unknown;
-    return Array.isArray(parsed) ? parsed.filter((day): day is number => typeof day === "number") : undefined;
+    if (!Array.isArray(parsed)) {
+      throw new TaskServiceError("Invalid repeat rule", 400);
+    }
+    if (parsed.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) {
+      throw new TaskServiceError("Invalid repeat rule", 400);
+    }
+    return parsed;
   } catch {
     throw new TaskServiceError("Invalid repeat rule", 400);
   }

@@ -79,14 +79,19 @@ function conditionHasColumnValue(condition: unknown, columnName: string, value: 
 
 const dbState = vi.hoisted(() => ({
   queryResults: [] as QueryResult[],
+  updateResults: [] as unknown[][],
   queryCalls: [] as QueryCall[],
   inserts: [] as Array<{ table: unknown; values: unknown }>,
   updates: [] as Array<{ table: unknown; values?: unknown; where?: unknown }>,
   setQueryResults(results: QueryResult[]) {
     this.queryResults = [...results];
   },
+  setUpdateResults(results: unknown[][]) {
+    this.updateResults = [...results];
+  },
   reset() {
     this.queryResults = [];
+    this.updateResults = [];
     this.queryCalls = [];
     this.inserts = [];
     this.updates = [];
@@ -146,7 +151,14 @@ function createDbMock() {
         where(condition: unknown) {
           call.where = condition;
           dbState.updates.push(call);
-          return Promise.resolve();
+          return {
+            returning() {
+              return Promise.resolve(dbState.updateResults.shift() ?? [{ id: "task_1" }]);
+            },
+            then(resolve: (value: void) => unknown, reject?: (reason: unknown) => unknown) {
+              return Promise.resolve().then(resolve, reject);
+            }
+          };
         }
       };
     }
@@ -396,6 +408,24 @@ describe("task service CRUD", () => {
     });
   });
 
+  it("rejects a raced repeating task completion when the open-to-completed update misses", async () => {
+    const { completeTask } = await import("../src/services/task-service");
+    dbState.setQueryResults([
+      [createTaskRow({ repeatRuleId: "rr_1" })],
+      [createRepeatRuleRow()]
+    ]);
+    dbState.setUpdateResults([[]]);
+
+    await expect(completeTask(env, "usr_1", "task_1")).rejects.toMatchObject({
+      message: "Task is already completed",
+      status: 400
+    });
+
+    expect(dbState.updates).toHaveLength(1);
+    expect(conditionHasColumnValue(dbState.updates[0]?.where, "status", "open")).toBe(true);
+    expect(dbState.inserts).toHaveLength(0);
+  });
+
   it("rejects completing an already completed repeating task without inserting the next task", async () => {
     const { completeTask } = await import("../src/services/task-service");
     dbState.setQueryResults([
@@ -416,6 +446,25 @@ describe("task service CRUD", () => {
     expect(dbState.updates).toHaveLength(0);
     expect(dbState.inserts).toHaveLength(0);
   });
+
+  it.each(['["bad"]', "{}"])(
+    "rejects invalid repeat rule daysOfWeekJson %s before updating the completed task",
+    async (daysOfWeekJson) => {
+      const { completeTask } = await import("../src/services/task-service");
+      dbState.setQueryResults([
+        [createTaskRow({ repeatRuleId: "rr_1" })],
+        [createRepeatRuleRow({ frequency: "weekly", daysOfWeekJson })]
+      ]);
+
+      await expect(completeTask(env, "usr_1", "task_1")).rejects.toMatchObject({
+        message: "Invalid repeat rule",
+        status: 400
+      });
+
+      expect(dbState.updates).toHaveLength(0);
+      expect(dbState.inserts).toHaveLength(0);
+    }
+  );
 
   it("rejects invalid repeat rules before updating the completed task", async () => {
     const { completeTask } = await import("../src/services/task-service");
