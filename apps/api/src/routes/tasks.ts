@@ -15,11 +15,15 @@ import {
   TaskServiceError
 } from "../services/task-service";
 
-const listTasksQuerySchema = z.object({
-  view: z.enum(["inbox", "today", "upcoming"]).optional(),
-  listId: z.string().min(1).optional(),
-  date: z.string().refine(isValidDateOnly).optional()
-});
+const listTasksQuerySchema = z
+  .object({
+    view: z.enum(["inbox", "today", "upcoming"]).optional(),
+    listId: z.string().min(1).optional(),
+    date: z.string().refine(isValidDateOnly).optional()
+  })
+  .refine((query) => query.view !== "inbox" || query.listId === undefined, {
+    message: "Inbox view cannot be combined with listId"
+  });
 
 const reorderSchema = z.object({
   listId: z.string().min(1).nullable(),

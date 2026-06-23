@@ -51,7 +51,7 @@ export function buildSortUpdates(orderedTaskIds: string[]) {
 export async function listTasks(env: Env, userId: string, input: ListTasksInput = {}): Promise<TaskReadRow[]> {
   const db = createDb(env.DB);
   const filters = [eq(tasks.userId, userId), isNull(tasks.deletedAt)];
-  const view = input.view ?? (input.listId ? undefined : "inbox");
+  const view = input.view;
 
   if (input.listId) {
     const list = await findUserList(db, userId, input.listId);
@@ -65,12 +65,12 @@ export async function listTasks(env: Env, userId: string, input: ListTasksInput 
 
   if (view === "today") {
     filters.push(eq(tasks.dueDate, input.date ?? getCurrentDateOnly(env.APP_TIMEZONE)));
-  }
-
-  if (view === "upcoming") {
+  } else if (view === "upcoming") {
     const startDate = input.date ?? getCurrentDateOnly(env.APP_TIMEZONE);
-    const endDate = formatDateOnly(addDays(parseDateOnly(startDate), 7));
+    const endDate = formatDateOnly(addDays(parseDateOnly(startDate), 6));
     filters.push(gte(tasks.dueDate, startDate), lte(tasks.dueDate, endDate));
+  } else if (input.date) {
+    filters.push(eq(tasks.dueDate, input.date));
   }
 
   return db

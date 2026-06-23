@@ -88,12 +88,20 @@ function conditionHasColumn(condition: unknown, column: unknown): boolean {
     if (node === null || typeof node !== "object" || seen.has(node)) {
       return false;
     }
+    if (isDrizzleColumn(node)) {
+      return false;
+    }
     seen.add(node);
 
     return Object.values(node as Record<string, unknown>).some(visit);
   }
 
   return visit(condition);
+}
+
+function isDrizzleColumn(node: object): boolean {
+  const record = node as Record<string, unknown>;
+  return typeof record.name === "string" && typeof record.columnType === "string" && typeof record.dataType === "string";
 }
 
 function conditionHasValue(condition: unknown, value: unknown): boolean {
@@ -335,6 +343,27 @@ describe("reorderTasks", () => {
 });
 
 describe("task service CRUD", () => {
+  it("lists all current-user non-deleted tasks by default without inbox or date filters", async () => {
+    const { listTasks } = await import("../src/services/task-service");
+    const { tasks } = await import("../src/db/schema");
+    dbState.setQueryResults([
+      [
+        createTaskRow({ id: "task_inbox", listId: null, sectionId: null, title: "Inbox task" }),
+        createTaskRow({ id: "task_list", listId: "list_1", sectionId: "sec_1", title: "List task" })
+      ]
+    ]);
+
+    const result = await listTasks(env, "usr_1");
+
+    expect(result.map((task) => task.id)).toEqual(["task_inbox", "task_list"]);
+    expect(dbState.queryCalls).toHaveLength(1);
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, tasks.userId)).toBe(true);
+    expect(conditionHasValue(dbState.queryCalls[0]?.where, "usr_1")).toBe(true);
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, tasks.deletedAt)).toBe(true);
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, tasks.listId)).toBe(false);
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, tasks.dueDate)).toBe(false);
+  });
+
   it("lists inbox tasks scoped to the current user and excluding deleted tasks", async () => {
     const { listTasks } = await import("../src/services/task-service");
     const { tasks } = await import("../src/db/schema");
@@ -385,12 +414,26 @@ describe("task service CRUD", () => {
     expect(dbState.queryCalls[0]?.orderBy?.length).toBeGreaterThan(0);
   });
 
+  it("lists tasks for a date-only calendar query", async () => {
+    const { listTasks } = await import("../src/services/task-service");
+    const { tasks } = await import("../src/db/schema");
+    dbState.setQueryResults([[createTaskRow({ id: "task_calendar", dueDate: "2026-06-23" })]]);
+
+    const result = await listTasks(env, "usr_1", { date: "2026-06-23" });
+
+    expect(result.map((task) => task.id)).toEqual(["task_calendar"]);
+    expect(dbState.queryCalls).toHaveLength(1);
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, tasks.dueDate)).toBe(true);
+    expect(conditionHasValue(dbState.queryCalls[0]?.where, "2026-06-23")).toBe(true);
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, tasks.listId)).toBe(false);
+  });
+
   it("lists today and upcoming tasks using a deterministic date query", async () => {
     const { listTasks } = await import("../src/services/task-service");
     const { tasks } = await import("../src/db/schema");
     dbState.setQueryResults([
       [createTaskRow({ id: "task_today", dueDate: "2026-06-23" })],
-      [createTaskRow({ id: "task_next", dueDate: "2026-06-30" })]
+      [createTaskRow({ id: "task_next", dueDate: "2026-06-29" })]
     ]);
 
     const todayTasks = await listTasks(env, "usr_1", { view: "today", date: "2026-06-23" });
@@ -402,7 +445,21 @@ describe("task service CRUD", () => {
     expect(conditionHasValue(dbState.queryCalls[0]?.where, "2026-06-23")).toBe(true);
     expect(conditionHasColumn(dbState.queryCalls[1]?.where, tasks.dueDate)).toBe(true);
     expect(conditionHasValue(dbState.queryCalls[1]?.where, "2026-06-23")).toBe(true);
-    expect(conditionHasValue(dbState.queryCalls[1]?.where, "2026-06-30")).toBe(true);
+    expect(conditionHasValue(dbState.queryCalls[1]?.where, "2026-06-29")).toBe(true);
+  });
+
+  it("uses a seven-day upcoming window ending at base date plus six days", async () => {
+    const { listTasks } = await import("../src/services/task-service");
+    const { tasks } = await import("../src/db/schema");
+    dbState.setQueryResults([[createTaskRow({ id: "task_next", dueDate: "2026-06-29" })]]);
+
+    const result = await listTasks(env, "usr_1", { view: "upcoming", date: "2026-06-23" });
+
+    expect(result.map((task) => task.id)).toEqual(["task_next"]);
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, tasks.dueDate)).toBe(true);
+    expect(conditionHasValue(dbState.queryCalls[0]?.where, "2026-06-23")).toBe(true);
+    expect(conditionHasValue(dbState.queryCalls[0]?.where, "2026-06-29")).toBe(true);
+    expect(conditionHasValue(dbState.queryCalls[0]?.where, "2026-06-30")).toBe(false);
   });
 
   it("lists tasks for a user-owned active list", async () => {
@@ -419,6 +476,21 @@ describe("task service CRUD", () => {
     expect(conditionHasColumn(dbState.queryCalls[0]?.where, lists.archivedAt)).toBe(true);
     expect(conditionHasColumn(dbState.queryCalls[1]?.where, tasks.listId)).toBe(true);
     expect(conditionHasValue(dbState.queryCalls[1]?.where, "list_1")).toBe(true);
+  });
+
+  it("combines list and date filters for a user-owned active list", async () => {
+    const { listTasks } = await import("../src/services/task-service");
+    const { tasks } = await import("../src/db/schema");
+    dbState.setQueryResults([[{ id: "list_1" }], [createTaskRow({ id: "task_1", listId: "list_1", dueDate: "2026-06-23" })]]);
+
+    const result = await listTasks(env, "usr_1", { listId: "list_1", date: "2026-06-23" });
+
+    expect(result.map((task) => task.id)).toEqual(["task_1"]);
+    expect(dbState.queryCalls).toHaveLength(2);
+    expect(conditionHasColumn(dbState.queryCalls[1]?.where, tasks.listId)).toBe(true);
+    expect(conditionHasValue(dbState.queryCalls[1]?.where, "list_1")).toBe(true);
+    expect(conditionHasColumn(dbState.queryCalls[1]?.where, tasks.dueDate)).toBe(true);
+    expect(conditionHasValue(dbState.queryCalls[1]?.where, "2026-06-23")).toBe(true);
   });
 
   it("rejects task list reads for lists outside the current user", async () => {
@@ -752,6 +824,27 @@ describe("task service CRUD", () => {
 });
 
 describe("task routes", () => {
+  it("returns all visible tasks from the bare list read route", async () => {
+    const { tasks } = await import("../src/db/schema");
+    dbState.setQueryResults([
+      [
+        createTaskRow({ id: "task_inbox", listId: null, sectionId: null, title: "Inbox task" }),
+        createTaskRow({ id: "task_list", listId: "list_1", sectionId: "sec_1", title: "List task" })
+      ]
+    ]);
+
+    const response = await apiRequest("/api/tasks");
+
+    await expect(response.json()).resolves.toEqual({
+      tasks: [
+        expect.objectContaining({ id: "task_inbox", listId: null }),
+        expect.objectContaining({ id: "task_list", listId: "list_1" })
+      ]
+    });
+    expect(response.status).toBe(200);
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, tasks.listId)).toBe(false);
+  });
+
   it("returns tasks from the list read route", async () => {
     dbState.setQueryResults([[createTaskRow({ id: "task_1", listId: null, sectionId: null, title: "Inbox open" })]]);
 
@@ -777,6 +870,88 @@ describe("task routes", () => {
     expect(response.status).toBe(200);
   });
 
+  it("returns tasks from the date-only calendar read route", async () => {
+    const { tasks } = await import("../src/db/schema");
+    dbState.setQueryResults([[createTaskRow({ id: "task_calendar", dueDate: "2026-06-23" })]]);
+
+    const response = await apiRequest("/api/tasks?date=2026-06-23");
+
+    await expect(response.json()).resolves.toEqual({
+      tasks: [expect.objectContaining({ id: "task_calendar", dueDate: "2026-06-23" })]
+    });
+    expect(response.status).toBe(200);
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, tasks.dueDate)).toBe(true);
+    expect(conditionHasValue(dbState.queryCalls[0]?.where, "2026-06-23")).toBe(true);
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, tasks.listId)).toBe(false);
+  });
+
+  it("returns today tasks using the date query as the base date", async () => {
+    const { tasks } = await import("../src/db/schema");
+    dbState.setQueryResults([[createTaskRow({ id: "task_today", dueDate: "2026-06-23" })]]);
+
+    const response = await apiRequest("/api/tasks?view=today&date=2026-06-23");
+
+    await expect(response.json()).resolves.toEqual({
+      tasks: [expect.objectContaining({ id: "task_today", dueDate: "2026-06-23" })]
+    });
+    expect(response.status).toBe(200);
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, tasks.dueDate)).toBe(true);
+    expect(conditionHasValue(dbState.queryCalls[0]?.where, "2026-06-23")).toBe(true);
+  });
+
+  it("returns upcoming tasks through the base date plus six days", async () => {
+    const { tasks } = await import("../src/db/schema");
+    dbState.setQueryResults([[createTaskRow({ id: "task_upcoming", dueDate: "2026-06-29" })]]);
+
+    const response = await apiRequest("/api/tasks?view=upcoming&date=2026-06-23");
+
+    await expect(response.json()).resolves.toEqual({
+      tasks: [expect.objectContaining({ id: "task_upcoming", dueDate: "2026-06-29" })]
+    });
+    expect(response.status).toBe(200);
+    expect(conditionHasColumn(dbState.queryCalls[0]?.where, tasks.dueDate)).toBe(true);
+    expect(conditionHasValue(dbState.queryCalls[0]?.where, "2026-06-23")).toBe(true);
+    expect(conditionHasValue(dbState.queryCalls[0]?.where, "2026-06-29")).toBe(true);
+    expect(conditionHasValue(dbState.queryCalls[0]?.where, "2026-06-30")).toBe(false);
+  });
+
+  it("returns tasks from a user-owned active list", async () => {
+    const { tasks } = await import("../src/db/schema");
+    dbState.setQueryResults([[{ id: "list_1" }], [createTaskRow({ id: "task_1", listId: "list_1" })]]);
+
+    const response = await apiRequest("/api/tasks?listId=list_1");
+
+    await expect(response.json()).resolves.toEqual({
+      tasks: [expect.objectContaining({ id: "task_1", listId: "list_1" })]
+    });
+    expect(response.status).toBe(200);
+    expect(conditionHasColumn(dbState.queryCalls[1]?.where, tasks.listId)).toBe(true);
+    expect(conditionHasValue(dbState.queryCalls[1]?.where, "list_1")).toBe(true);
+    expect(conditionHasColumn(dbState.queryCalls[1]?.where, tasks.dueDate)).toBe(false);
+  });
+
+  it("returns tasks for a list and date combination", async () => {
+    const { tasks } = await import("../src/db/schema");
+    dbState.setQueryResults([[{ id: "list_1" }], [createTaskRow({ id: "task_1", listId: "list_1", dueDate: "2026-06-23" })]]);
+
+    const response = await apiRequest("/api/tasks?listId=list_1&date=2026-06-23");
+
+    await expect(response.json()).resolves.toEqual({
+      tasks: [expect.objectContaining({ id: "task_1", listId: "list_1", dueDate: "2026-06-23" })]
+    });
+    expect(response.status).toBe(200);
+    expect(conditionHasColumn(dbState.queryCalls[1]?.where, tasks.listId)).toBe(true);
+    expect(conditionHasColumn(dbState.queryCalls[1]?.where, tasks.dueDate)).toBe(true);
+  });
+
+  it("returns 400 when inbox view is combined with a list id", async () => {
+    const response = await apiRequest("/api/tasks?view=inbox&listId=list_1");
+
+    await expect(response.json()).resolves.toEqual({ error: "Invalid task query" });
+    expect(response.status).toBe(400);
+    expect(dbState.queryCalls).toHaveLength(0);
+  });
+
   it.each(["later", "done"])("returns 400 for invalid task view %s", async (view) => {
     const response = await apiRequest(`/api/tasks?view=${view}`);
 
@@ -791,6 +966,33 @@ describe("task routes", () => {
     await expect(response.json()).resolves.toEqual({ error: "Invalid task query" });
     expect(response.status).toBe(400);
     expect(dbState.queryCalls).toHaveLength(0);
+  });
+
+  it("keeps the task reorder route ahead of task detail routes", async () => {
+    dbState.setQueryResults([
+      [
+        { id: "task_1", listId: "list_1", sectionId: "sec_1" },
+        { id: "task_2", listId: "list_1", sectionId: "sec_1" }
+      ],
+      [
+        { id: "task_1", listId: "list_1", sectionId: "sec_1" },
+        { id: "task_2", listId: "list_1", sectionId: "sec_1" }
+      ]
+    ]);
+
+    const response = await apiRequest("/api/tasks/reorder", {
+      method: "POST",
+      body: JSON.stringify({
+        listId: "list_1",
+        sectionId: "sec_1",
+        orderedTaskIds: ["task_1", "task_2"]
+      })
+    });
+
+    await expect(response.json()).resolves.toEqual({ ok: true });
+    expect(response.status).toBe(200);
+    expect(dbState.updates).toHaveLength(2);
+    expect(dbState.queryCalls).toHaveLength(2);
   });
 
   it("returns 404 for list reads when the list is not active for the current user", async () => {
