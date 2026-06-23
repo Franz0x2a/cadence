@@ -53,7 +53,7 @@ export function QuickAdd({ onAdd, placeholder = "添加任务" }: QuickAddProps)
         </button>
       </form>
       {error ? (
-        <p role="alert" className="min-w-0 break-words border-b border-red-100 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <p role="alert" className="min-w-0 break-words border-b border-red-100 bg-red-50 px-3 py-2 text-center text-sm text-red-700">
           {error}
         </p>
       ) : null}
