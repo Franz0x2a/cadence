@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { isValidDateOnly } from "@cadence/shared";
 import type { AppBindings } from "../app";
 import { requireAuth } from "../middleware/auth";
 
@@ -9,21 +10,28 @@ export function cadenceRoutes() {
 
   app.get("/:date", (context) => {
     const date = context.req.param("date");
+    if (!isValidDateOnly(date)) {
+      return context.json({ error: "Invalid cadence date" }, 400);
+    }
 
     return context.json({ cadence: null, date });
   });
 
   app.put("/:date", async (context) => {
+    const date = context.req.param("date");
+    if (!isValidDateOnly(date)) {
+      return context.json({ error: "Invalid cadence date" }, 400);
+    }
+
     const body = await context.req.json().catch(() => undefined);
-    if (body === undefined) {
+    if (!isRecord(body)) {
       return context.json({ error: "Invalid cadence payload" }, 400);
     }
 
-    const payload = isRecord(body) ? body : {};
     return context.json({
       cadence: {
-        date: context.req.param("date"),
-        ...payload
+        ...body,
+        date
       }
     });
   });

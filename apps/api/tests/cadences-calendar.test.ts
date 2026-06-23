@@ -42,6 +42,13 @@ describe("cadence routes", () => {
     expect(response.status).toBe(200);
   });
 
+  it.each(["not-a-date", "2026-02-31"])("returns 400 for invalid cadence date %s", async (date) => {
+    const response = await apiRequest(`/api/cadences/${date}`);
+
+    await expect(response.json()).resolves.toEqual({ error: "Invalid cadence date" });
+    expect(response.status).toBe(400);
+  });
+
   it("returns the submitted cadence shell for valid JSON", async () => {
     const response = await apiRequest("/api/cadences/2026-06-23", {
       method: "PUT",
@@ -69,6 +76,44 @@ describe("cadence routes", () => {
 
     await expect(response.json()).resolves.toEqual({ error: "Invalid cadence payload" });
     expect(response.status).toBe(400);
+  });
+
+  it("returns 400 for invalid PUT cadence dates", async () => {
+    const response = await apiRequest("/api/cadences/2026-02-31", {
+      method: "PUT",
+      body: JSON.stringify({ focus: "Finish MVP shell" })
+    });
+
+    await expect(response.json()).resolves.toEqual({ error: "Invalid cadence date" });
+    expect(response.status).toBe(400);
+  });
+
+  it.each([["array", []], ["string", "not-an-object"]])("returns 400 for %s cadence payloads", async (_label, body) => {
+    const response = await apiRequest("/api/cadences/2026-06-23", {
+      method: "PUT",
+      body: JSON.stringify(body)
+    });
+
+    await expect(response.json()).resolves.toEqual({ error: "Invalid cadence payload" });
+    expect(response.status).toBe(400);
+  });
+
+  it("does not allow payload date to override the path date", async () => {
+    const response = await apiRequest("/api/cadences/2026-06-23", {
+      method: "PUT",
+      body: JSON.stringify({
+        date: "2099-01-01",
+        focus: "Finish MVP shell"
+      })
+    });
+
+    await expect(response.json()).resolves.toEqual({
+      cadence: {
+        date: "2026-06-23",
+        focus: "Finish MVP shell"
+      }
+    });
+    expect(response.status).toBe(200);
   });
 });
 
