@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Env } from "./env";
 import { authRoutes } from "./routes/auth";
 import { customFieldRoutes } from "./routes/custom-fields";
+import { importExportRoutes } from "./routes/import-export";
 import { listRoutes } from "./routes/lists";
 import { sectionRoutes } from "./routes/sections";
 import { tagRoutes } from "./routes/tags";
@@ -27,6 +28,7 @@ export function createApp() {
   app.route("/api/tags", tagRoutes());
   app.route("/api/custom-fields", customFieldRoutes());
   app.route("/api/tasks", taskRoutes());
+  app.route("/api", importExportRoutes());
 
   return app;
 }
