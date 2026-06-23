@@ -21,6 +21,7 @@ const listTasksQuerySchema = z
     listId: z.string().min(1).optional(),
     date: z.string().refine(isValidDateOnly).optional()
   })
+  .strict()
   .refine((query) => query.view !== "inbox" || query.listId === undefined, {
     message: "Inbox view cannot be combined with listId"
   });

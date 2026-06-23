@@ -960,6 +960,14 @@ describe("task routes", () => {
     expect(dbState.queryCalls).toHaveLength(0);
   });
 
+  it.each(["tagId=tag_1", "view=upcoming&foo=bar"])("returns 400 for unknown task query parameter %s", async (query) => {
+    const response = await apiRequest(`/api/tasks?${query}`);
+
+    await expect(response.json()).resolves.toEqual({ error: "Invalid task query" });
+    expect(response.status).toBe(400);
+    expect(dbState.queryCalls).toHaveLength(0);
+  });
+
   it.each(["2026-6-23", "2026-02-31", "not-a-date"])("returns 400 for invalid task date %s", async (date) => {
     const response = await apiRequest(`/api/tasks?view=today&date=${date}`);
 
