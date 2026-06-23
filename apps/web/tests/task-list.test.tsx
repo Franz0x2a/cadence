@@ -63,14 +63,14 @@ describe("Sidebar", () => {
     cleanup();
   });
 
-  it("does not render unavailable workspace navigation items", () => {
+  it("renders workspace navigation items once their routes are available", () => {
     render(
       <MemoryRouter>
         <Sidebar />
       </MemoryRouter>
     );
 
-    expect(screen.queryByRole("link", { name: "月历" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "设置" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "月历" })).toHaveAttribute("href", "/app/calendar");
+    expect(screen.getByRole("link", { name: "设置" })).toHaveAttribute("href", "/app/settings");
   });
 });

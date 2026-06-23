@@ -1,19 +1,21 @@
-import { CalendarDays, Inbox, ListTodo, Sun } from "lucide-react";
+import { CalendarDays, Inbox, ListTodo, Settings, Sun } from "lucide-react";
 import { NavLink } from "react-router-dom";
 import { cn } from "../../lib/cn";
 
 const navItems = [
-  { label: "收集箱", to: "/app/inbox", icon: Inbox },
+  { label: "收集", to: "/app/inbox", icon: Inbox },
   { label: "今天", to: "/app/today", icon: Sun },
   { label: "7 天", to: "/app/upcoming", icon: CalendarDays },
-  { label: "清单", to: "/app/lists/personal", icon: ListTodo }
+  { label: "月历", to: "/app/calendar", icon: CalendarDays },
+  { label: "清单", to: "/app/lists/personal", icon: ListTodo },
+  { label: "设置", to: "/app/settings", icon: Settings }
 ];
 
 export function BottomNav() {
   return (
     <nav
       aria-label="底部导航"
-      className="fixed inset-x-0 bottom-0 z-20 grid h-14 grid-cols-4 border-t border-neutral-200 bg-white lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-20 grid h-14 grid-cols-6 border-t border-neutral-200 bg-white lg:hidden"
     >
       {navItems.map((item) => (
         <NavLink

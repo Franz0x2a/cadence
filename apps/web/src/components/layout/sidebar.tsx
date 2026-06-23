@@ -1,11 +1,13 @@
-import { CalendarDays, Inbox, ListTodo, Sun } from "lucide-react";
+import { CalendarDays, Inbox, ListTodo, Settings, Sun } from "lucide-react";
 import { NavLink } from "react-router-dom";
 import { cn } from "../../lib/cn";
 
 const primaryItems = [
   { label: "收集箱", to: "/app/inbox", icon: Inbox },
   { label: "今天", to: "/app/today", icon: Sun },
-  { label: "最近 7 天", to: "/app/upcoming", icon: CalendarDays }
+  { label: "最近 7 天", to: "/app/upcoming", icon: CalendarDays },
+  { label: "月历", to: "/app/calendar", icon: CalendarDays },
+  { label: "设置", to: "/app/settings", icon: Settings }
 ];
 
 const listItems = [{ label: "个人", to: "/app/lists/personal" }];

@@ -1,3 +1,4 @@
+import { DailyCadencePanel } from "../components/cadence/daily-cadence-panel";
 import { QuickAdd } from "../components/tasks/quick-add";
 import { TaskList, type TaskListItem } from "../components/tasks/task-list";
 
@@ -25,6 +26,7 @@ export function TodayPage() {
         <h2 className="truncate text-xl font-semibold text-neutral-950">今天</h2>
       </header>
 
+      <DailyCadencePanel />
       <QuickAdd />
       <TaskList tasks={todayTasks} onSelect={() => undefined} />
     </section>
