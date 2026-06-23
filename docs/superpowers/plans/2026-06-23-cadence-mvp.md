@@ -260,7 +260,7 @@ Create `tsconfig.base.json`:
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2022", "DOM"],
+    "lib": ["ES2022"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "strict": true,
@@ -715,6 +715,7 @@ Create `apps/api/tsconfig.json`:
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
+    "lib": ["ES2022", "WebWorker"],
     "types": ["@cloudflare/workers-types"]
   },
   "include": ["src", "tests", "drizzle.config.ts", "vitest.config.ts"]
@@ -2425,6 +2426,7 @@ Create `apps/web/tsconfig.json`:
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx"
   },
   "include": ["src", "tests", "vite.config.ts", "vitest.config.ts"]
