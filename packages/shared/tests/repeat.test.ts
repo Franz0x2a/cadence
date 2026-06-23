@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { parseDateOnly } from "../src/dates";
 import { computeNextDueDate } from "../src/repeat";
 
 describe("computeNextDueDate", () => {
@@ -41,5 +42,11 @@ describe("computeNextDueDate", () => {
     });
 
     expect(next).toBe("2026-02-28");
+  });
+});
+
+describe("parseDateOnly", () => {
+  it("rejects impossible calendar dates", () => {
+    expect(() => parseDateOnly("2026-02-31")).toThrow("Invalid date-only value");
   });
 });

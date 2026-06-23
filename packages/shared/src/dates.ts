@@ -6,7 +6,20 @@ export function parseDateOnly(value: string): Date {
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
-  return new Date(Date.UTC(year, month - 1, day));
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (formatDateOnly(parsed) !== value) {
+    throw new Error(`Invalid date-only value: ${value}`);
+  }
+  return parsed;
+}
+
+export function isValidDateOnly(value: string): boolean {
+  try {
+    parseDateOnly(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function formatDateOnly(value: Date): string {

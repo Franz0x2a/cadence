@@ -381,8 +381,8 @@ Create `packages/shared/package.json`:
     "zod": "^3.25.67"
   },
   "devDependencies": {
-    "typescript": "workspace:^",
-    "vitest": "workspace:^"
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
   }
 }
 ```
