@@ -47,15 +47,45 @@ function serializeBody(body: ApiFetchOptions["body"], headers: Headers): BodyIni
     return undefined;
   }
 
-  if (typeof body === "string" || body instanceof FormData || body instanceof URLSearchParams || body instanceof Blob) {
+  if (isNativeBodyInit(body)) {
     return body;
   }
 
-  if (!headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
+  if (isJsonBody(body)) {
+    if (!headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+
+    return JSON.stringify(body);
   }
 
-  return JSON.stringify(body);
+  return undefined;
+}
+
+function isNativeBodyInit(body: unknown): body is BodyInit {
+  return (
+    typeof body === "string" ||
+    body instanceof FormData ||
+    body instanceof URLSearchParams ||
+    body instanceof Blob ||
+    body instanceof ArrayBuffer ||
+    ArrayBuffer.isView(body) ||
+    (typeof ReadableStream !== "undefined" && body instanceof ReadableStream)
+  );
+}
+
+function isJsonBody(body: unknown): body is JsonBody {
+  if (Array.isArray(body)) {
+    return true;
+  }
+
+  if (!body || typeof body !== "object") {
+    return false;
+  }
+
+  const prototype = Object.getPrototypeOf(body);
+
+  return prototype === Object.prototype || prototype === null;
 }
 
 async function parsePayload(response: Response): Promise<unknown> {
