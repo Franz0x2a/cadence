@@ -12,11 +12,19 @@ type QueryCall = {
   orderBy?: unknown[];
 };
 
+type DbMock = {
+  select: (selected?: Record<string, unknown>) => ReturnType<typeof createSelectBuilder>;
+  insert: (table: unknown) => { values: (values: unknown) => Promise<void> };
+  delete: (table: unknown) => { where: (condition: unknown) => Promise<void> };
+  transaction?: <T>(callback: (tx: DbMock) => Promise<T> | T) => Promise<T>;
+};
+
 const dbState = vi.hoisted(() => ({
   queryResults: [] as QueryResult[],
   queryCalls: [] as QueryCall[],
   inserts: [] as Array<{ table: unknown; values: unknown }>,
   deletes: [] as Array<{ table: unknown; where?: unknown }>,
+  transactionCalls: 0,
   setQueryResults(results: QueryResult[]) {
     this.queryResults = [...results];
   },
@@ -25,6 +33,7 @@ const dbState = vi.hoisted(() => ({
     this.queryCalls = [];
     this.inserts = [];
     this.deletes = [];
+    this.transactionCalls = 0;
   }
 }));
 
@@ -66,7 +75,16 @@ function createSelectBuilder(selected?: Record<string, unknown>) {
   return builder;
 }
 
-function createDbMock() {
+function createDbMock(): DbMock {
+  const db = createDbMockBase();
+  db.transaction = async <T>(callback: (tx: DbMock) => Promise<T> | T) => {
+    dbState.transactionCalls += 1;
+    return callback(db);
+  };
+  return db;
+}
+
+function createDbMockBase(): DbMock {
   return {
     select: (selected?: Record<string, unknown>) => createSelectBuilder(selected),
     insert: (table: unknown) => ({
@@ -274,6 +292,27 @@ describe("import/export routes", () => {
     expect(response.status).toBe(400);
   });
 
+  it("returns 400 and does not mutate data when import rows are missing required fields", async () => {
+    const response = await apiRequest("/api/import", {
+      method: "POST",
+      body: JSON.stringify({
+        overwrite: true,
+        payload: {
+          version: 1,
+          exportedAt: "2026-06-23T10:00:00.000Z",
+          userId: "usr_export",
+          data: { lists: [{}] }
+        }
+      })
+    });
+
+    await expect(response.json()).resolves.toEqual({ error: "Invalid import payload" });
+    expect(response.status).toBe(400);
+    expect(dbState.deletes).toHaveLength(0);
+    expect(dbState.inserts).toHaveLength(0);
+    expect(dbState.transactionCalls).toBe(0);
+  });
+
   it("returns 400 for invalid JSON import bodies", async () => {
     const response = await apiRequest("/api/import", {
       method: "POST",
@@ -297,6 +336,195 @@ describe("import/export routes", () => {
     expect(response.status).toBe(400);
     expect(dbState.deletes).toHaveLength(0);
     expect(dbState.inserts).toHaveLength(0);
+  });
+
+  it("filters rows that reference foreign keys outside the imported payload", async () => {
+    const { checklistItems, customFieldValues, reminderDeliveries, tasks } = await import("../src/db/schema");
+    const payload = createExportPayload({
+      lists: [
+        {
+          id: "list_imported",
+          userId: "usr_other",
+          name: "Imported",
+          color: null,
+          sortOrder: 1000,
+          archivedAt: null,
+          createdAt: "2026-06-01T00:00:00.000Z",
+          updatedAt: "2026-06-01T00:00:00.000Z"
+        }
+      ],
+      tasks: [
+        {
+          id: "task_imported",
+          userId: "usr_other",
+          listId: "list_imported",
+          sectionId: null,
+          title: "Imported task",
+          notes: null,
+          status: "open",
+          priority: "none",
+          dueDate: null,
+          startAt: null,
+          reminderAt: null,
+          completedAt: null,
+          sortOrder: 1000,
+          repeatRuleId: null,
+          createdAt: "2026-06-01T00:00:00.000Z",
+          updatedAt: "2026-06-01T00:00:00.000Z",
+          deletedAt: null
+        },
+        {
+          id: "task_external_list",
+          userId: "usr_other",
+          listId: "list_external",
+          sectionId: null,
+          title: "External list",
+          notes: null,
+          status: "open",
+          priority: "none",
+          dueDate: null,
+          startAt: null,
+          reminderAt: null,
+          completedAt: null,
+          sortOrder: 2000,
+          repeatRuleId: null,
+          createdAt: "2026-06-01T00:00:00.000Z",
+          updatedAt: "2026-06-01T00:00:00.000Z",
+          deletedAt: null
+        }
+      ],
+      checklistItems: [
+        {
+          id: "checklist_imported",
+          userId: "usr_other",
+          taskId: "task_imported",
+          title: "Imported item",
+          checked: false,
+          sortOrder: 1000,
+          createdAt: "2026-06-01T00:00:00.000Z",
+          updatedAt: "2026-06-01T00:00:00.000Z"
+        },
+        {
+          id: "checklist_external_task",
+          userId: "usr_other",
+          taskId: "task_external",
+          title: "External task",
+          checked: false,
+          sortOrder: 2000,
+          createdAt: "2026-06-01T00:00:00.000Z",
+          updatedAt: "2026-06-01T00:00:00.000Z"
+        }
+      ],
+      customFieldDefinitions: [
+        {
+          id: "field_imported",
+          userId: "usr_other",
+          listId: "list_imported",
+          name: "Imported field",
+          type: "text",
+          optionsJson: null,
+          sortOrder: 1000,
+          createdAt: "2026-06-01T00:00:00.000Z",
+          updatedAt: "2026-06-01T00:00:00.000Z"
+        }
+      ],
+      customFieldValues: [
+        {
+          id: "field_value_imported",
+          userId: "usr_other",
+          taskId: "task_imported",
+          fieldId: "field_imported",
+          valueJson: "\"ok\"",
+          updatedAt: "2026-06-01T00:00:00.000Z"
+        },
+        {
+          id: "field_value_external_field",
+          userId: "usr_other",
+          taskId: "task_imported",
+          fieldId: "field_external",
+          valueJson: "\"bad\"",
+          updatedAt: "2026-06-01T00:00:00.000Z"
+        },
+        {
+          id: "field_value_external_task",
+          userId: "usr_other",
+          taskId: "task_external",
+          fieldId: "field_imported",
+          valueJson: "\"bad\"",
+          updatedAt: "2026-06-01T00:00:00.000Z"
+        }
+      ],
+      reminderDeliveries: [
+        {
+          id: "delivery_imported",
+          userId: "usr_other",
+          taskId: "task_imported",
+          reminderAt: "2026-06-02T09:00:00.000Z",
+          channel: "telegram",
+          status: "sent",
+          attemptCount: 1,
+          lastError: null,
+          sentAt: "2026-06-02T09:00:01.000Z",
+          createdAt: "2026-06-02T09:00:00.000Z"
+        },
+        {
+          id: "delivery_external_task",
+          userId: "usr_other",
+          taskId: "task_external",
+          reminderAt: "2026-06-02T10:00:00.000Z",
+          channel: "telegram",
+          status: "sent",
+          attemptCount: 1,
+          lastError: null,
+          sentAt: "2026-06-02T10:00:01.000Z",
+          createdAt: "2026-06-02T10:00:00.000Z"
+        }
+      ]
+    });
+
+    const response = await apiRequest("/api/import", {
+      method: "POST",
+      body: JSON.stringify({ overwrite: true, payload })
+    });
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      ok: true,
+      summary: {
+        tasks: 1,
+        checklistItems: 1,
+        customFieldValues: 1,
+        reminderDeliveries: 1
+      }
+    });
+    expect(dbState.transactionCalls).toBe(1);
+    expect(dbState.inserts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          table: tasks,
+          values: [expect.objectContaining({ id: "task_imported", listId: "list_imported" })]
+        }),
+        expect.objectContaining({
+          table: checklistItems,
+          values: [expect.objectContaining({ id: "checklist_imported", taskId: "task_imported" })]
+        }),
+        expect.objectContaining({
+          table: customFieldValues,
+          values: [expect.objectContaining({ id: "field_value_imported", taskId: "task_imported", fieldId: "field_imported" })]
+        }),
+        expect.objectContaining({
+          table: reminderDeliveries,
+          values: [expect.objectContaining({ id: "delivery_imported", taskId: "task_imported" })]
+        })
+      ])
+    );
+    const insertedValuesJson = JSON.stringify(dbState.inserts.map((operation) => operation.values));
+    expect(insertedValuesJson).not.toContain("task_external_list");
+    expect(insertedValuesJson).not.toContain("checklist_external_task");
+    expect(insertedValuesJson).not.toContain("field_value_external_field");
+    expect(insertedValuesJson).not.toContain("field_value_external_task");
+    expect(insertedValuesJson).not.toContain("delivery_external_task");
   });
 
   it("overwrites current-user data, rewrites direct userId fields, and returns a summary", async () => {
@@ -366,6 +594,7 @@ describe("import/export routes", () => {
         dailyCadences: 0
       }
     });
+    expect(dbState.transactionCalls).toBe(1);
     expect(dbState.deletes.length).toBeGreaterThan(0);
     expect(dbState.deletes.some((operation) => operation.table === taskTags)).toBe(true);
     expect(dbState.deletes.some((operation) => operation.table === tasks)).toBe(true);

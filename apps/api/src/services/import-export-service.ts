@@ -32,6 +32,10 @@ const exportDataKeys = [
 type ExportDataKey = (typeof exportDataKeys)[number];
 type ExportData = Record<ExportDataKey, JsonRecord[]>;
 type JsonRecord = Record<string, unknown>;
+type ImportRows = Record<ExportDataKey, JsonRecord[]>;
+type ImportDb = ReturnType<typeof createDb>;
+type ImportMutationDb = Pick<ImportDb, "delete" | "insert">;
+type ImportSelectDb = Pick<ImportDb, "select">;
 
 export interface ExportPayload {
   version: 1;
@@ -89,83 +93,26 @@ export async function exportUserData(env: Env, userId: string): Promise<ExportPa
 
 export async function importUserData(env: Env, userId: string, payload: ExportPayload): Promise<{ summary: ImportSummary }> {
   const db = createDb(env.DB);
-  const importedLists = rewriteUserIdRows(payload, "lists", listColumns, userId);
-  const importedSections = rewriteUserIdRows(payload, "sections", sectionColumns, userId);
-  const importedRepeatRules = rewriteUserIdRows(payload, "repeatRules", repeatRuleColumns, userId);
-  const importedCustomFieldDefinitions = rewriteUserIdRows(
-    payload,
-    "customFieldDefinitions",
-    customFieldDefinitionColumns,
-    userId
-  );
-  const importedTasks = rewriteUserIdRows(payload, "tasks", taskColumns, userId);
-  const importedChecklistItems = rewriteUserIdRows(payload, "checklistItems", checklistItemColumns, userId);
-  const importedTags = rewriteUserIdRows(payload, "tags", tagColumns, userId);
-  const importedTaskTags = getTaskTagRows(payload, importedTasks, importedTags);
-  const importedCustomFieldValues = rewriteUserIdRows(payload, "customFieldValues", customFieldValueColumns, userId);
-  const importedReminderDeliveries = rewriteUserIdRows(payload, "reminderDeliveries", reminderDeliveryColumns, userId);
-  const importedDailyCadences = rewriteUserIdRows(payload, "dailyCadences", dailyCadenceColumns, userId);
+  const importedRows = normalizeImportPayload(payload, userId);
 
-  await db.delete(taskTags).where(inArray(taskTags.taskId, db.select({ id: tasks.id }).from(tasks).where(eq(tasks.userId, userId))));
-  await db.delete(taskTags).where(inArray(taskTags.tagId, db.select({ id: tags.id }).from(tags).where(eq(tags.userId, userId))));
-  await db.delete(customFieldValues).where(eq(customFieldValues.userId, userId));
-  await db.delete(reminderDeliveries).where(eq(reminderDeliveries.userId, userId));
-  await db.delete(checklistItems).where(eq(checklistItems.userId, userId));
-  await db.delete(tasks).where(eq(tasks.userId, userId));
-  await db.delete(customFieldDefinitions).where(eq(customFieldDefinitions.userId, userId));
-  await db.delete(sections).where(eq(sections.userId, userId));
-  await db.delete(repeatRules).where(eq(repeatRules.userId, userId));
-  await db.delete(tags).where(eq(tags.userId, userId));
-  await db.delete(dailyCadences).where(eq(dailyCadences.userId, userId));
-  await db.delete(lists).where(eq(lists.userId, userId));
-
-  if (importedLists.length > 0) {
-    await db.insert(lists).values(importedLists as (typeof lists.$inferInsert)[]);
-  }
-  if (importedSections.length > 0) {
-    await db.insert(sections).values(importedSections as (typeof sections.$inferInsert)[]);
-  }
-  if (importedRepeatRules.length > 0) {
-    await db.insert(repeatRules).values(importedRepeatRules as (typeof repeatRules.$inferInsert)[]);
-  }
-  if (importedCustomFieldDefinitions.length > 0) {
-    await db.insert(customFieldDefinitions).values(importedCustomFieldDefinitions as (typeof customFieldDefinitions.$inferInsert)[]);
-  }
-  if (importedTasks.length > 0) {
-    await db.insert(tasks).values(importedTasks as (typeof tasks.$inferInsert)[]);
-  }
-  if (importedChecklistItems.length > 0) {
-    await db.insert(checklistItems).values(importedChecklistItems as (typeof checklistItems.$inferInsert)[]);
-  }
-  if (importedTags.length > 0) {
-    await db.insert(tags).values(importedTags as (typeof tags.$inferInsert)[]);
-  }
-  if (importedTaskTags.length > 0) {
-    await db.insert(taskTags).values(importedTaskTags as (typeof taskTags.$inferInsert)[]);
-  }
-  if (importedCustomFieldValues.length > 0) {
-    await db.insert(customFieldValues).values(importedCustomFieldValues as (typeof customFieldValues.$inferInsert)[]);
-  }
-  if (importedReminderDeliveries.length > 0) {
-    await db.insert(reminderDeliveries).values(importedReminderDeliveries as (typeof reminderDeliveries.$inferInsert)[]);
-  }
-  if (importedDailyCadences.length > 0) {
-    await db.insert(dailyCadences).values(importedDailyCadences as (typeof dailyCadences.$inferInsert)[]);
-  }
+  await db.transaction(async (tx) => {
+    await deleteCurrentUserRows(tx, db, userId);
+    await insertImportedRows(tx, importedRows);
+  });
 
   return {
     summary: {
-      lists: importedLists.length,
-      sections: importedSections.length,
-      repeatRules: importedRepeatRules.length,
-      tasks: importedTasks.length,
-      checklistItems: importedChecklistItems.length,
-      tags: importedTags.length,
-      taskTags: importedTaskTags.length,
-      customFieldDefinitions: importedCustomFieldDefinitions.length,
-      customFieldValues: importedCustomFieldValues.length,
-      reminderDeliveries: importedReminderDeliveries.length,
-      dailyCadences: importedDailyCadences.length
+      lists: importedRows.lists.length,
+      sections: importedRows.sections.length,
+      repeatRules: importedRows.repeatRules.length,
+      tasks: importedRows.tasks.length,
+      checklistItems: importedRows.checklistItems.length,
+      tags: importedRows.tags.length,
+      taskTags: importedRows.taskTags.length,
+      customFieldDefinitions: importedRows.customFieldDefinitions.length,
+      customFieldValues: importedRows.customFieldValues.length,
+      reminderDeliveries: importedRows.reminderDeliveries.length,
+      dailyCadences: importedRows.dailyCadences.length
     }
   };
 }
@@ -183,10 +130,19 @@ export function validateImportPayload(value: unknown): value is ExportPayload {
     return false;
   }
 
-  return exportDataKeys.every((key) => {
+  if (!exportDataKeys.every((key) => {
     const rows = (payload.data as Record<string, unknown>)[key];
     return rows === undefined || (Array.isArray(rows) && rows.every(isPlainRecord));
-  });
+  })) {
+    return false;
+  }
+
+  try {
+    normalizeImportPayload(value as ExportPayload, (value as ExportPayload).userId);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function isNonEmptyString(value: unknown): value is string {
@@ -197,11 +153,129 @@ function getRows(payload: ExportPayload, key: ExportDataKey): JsonRecord[] {
   return payload.data[key] ?? [];
 }
 
+function normalizeImportPayload(payload: ExportPayload, userId: string): ImportRows {
+  const importedLists = rewriteUserIdRows(payload, "lists", listColumns, userId);
+  const importedSections = rewriteUserIdRows(payload, "sections", sectionColumns, userId);
+  const importedRepeatRules = rewriteUserIdRows(payload, "repeatRules", repeatRuleColumns, userId);
+  const importedCustomFieldDefinitions = rewriteUserIdRows(
+    payload,
+    "customFieldDefinitions",
+    customFieldDefinitionColumns,
+    userId
+  );
+  const importedTasks = rewriteUserIdRows(payload, "tasks", taskColumns, userId);
+  const importedChecklistItems = rewriteUserIdRows(payload, "checklistItems", checklistItemColumns, userId);
+  const importedTags = rewriteUserIdRows(payload, "tags", tagColumns, userId);
+  const importedDailyCadences = rewriteUserIdRows(payload, "dailyCadences", dailyCadenceColumns, userId);
+
+  validateRows("lists", importedLists);
+  validateRows("sections", importedSections);
+  validateRows("repeatRules", importedRepeatRules);
+  validateRows("tasks", importedTasks);
+  validateRows("checklistItems", importedChecklistItems);
+  validateRows("tags", importedTags);
+  validateRows("taskTags", getRows(payload, "taskTags"));
+  validateRows("customFieldDefinitions", importedCustomFieldDefinitions);
+  validateRows("customFieldValues", getRows(payload, "customFieldValues"));
+  validateRows("reminderDeliveries", getRows(payload, "reminderDeliveries"));
+  validateRows("dailyCadences", importedDailyCadences);
+
+  const listIds = idSet(importedLists);
+  const sectionIds = idSet(importedSections);
+  const repeatRuleIds = idSet(importedRepeatRules);
+  const tagIds = idSet(importedTags);
+
+  const closedSections = importedSections.filter((section) => isStringInSet(section.listId, listIds));
+  const closedSectionIds = idSet(closedSections);
+  const closedCustomFieldDefinitions = importedCustomFieldDefinitions.filter((field) => isStringInSet(field.listId, listIds));
+  const closedCustomFieldDefinitionIds = idSet(closedCustomFieldDefinitions);
+  const closedTasks = importedTasks.filter(
+    (task) =>
+      isOptionalStringInSet(task.listId, listIds) &&
+      isOptionalStringInSet(task.sectionId, closedSectionIds) &&
+      isOptionalStringInSet(task.repeatRuleId, repeatRuleIds)
+  );
+  const closedTaskIds = idSet(closedTasks);
+  const closedChecklistItems = importedChecklistItems.filter((item) => isStringInSet(item.taskId, closedTaskIds));
+  const closedTaskTags = getTaskTagRows(payload, closedTasks, importedTags);
+  const closedCustomFieldValues = rewriteUserIdRows(payload, "customFieldValues", customFieldValueColumns, userId).filter(
+    (value) => isStringInSet(value.taskId, closedTaskIds) && isStringInSet(value.fieldId, closedCustomFieldDefinitionIds)
+  );
+  const closedReminderDeliveries = rewriteUserIdRows(payload, "reminderDeliveries", reminderDeliveryColumns, userId).filter((delivery) =>
+    isStringInSet(delivery.taskId, closedTaskIds)
+  );
+
+  return {
+    lists: importedLists,
+    sections: closedSections,
+    repeatRules: importedRepeatRules,
+    tasks: closedTasks,
+    checklistItems: closedChecklistItems,
+    tags: importedTags,
+    taskTags: closedTaskTags,
+    customFieldDefinitions: closedCustomFieldDefinitions,
+    customFieldValues: closedCustomFieldValues,
+    reminderDeliveries: closedReminderDeliveries,
+    dailyCadences: importedDailyCadences
+  };
+}
+
 function rewriteUserIdRows(payload: ExportPayload, key: ExportDataKey, columns: readonly string[], userId: string): JsonRecord[] {
   return getRows(payload, key).map((row) => ({
     ...pickColumns(row, columns),
     userId
   }));
+}
+
+async function deleteCurrentUserRows(tx: ImportMutationDb, db: ImportSelectDb, userId: string) {
+  await tx.delete(taskTags).where(inArray(taskTags.taskId, db.select({ id: tasks.id }).from(tasks).where(eq(tasks.userId, userId))));
+  await tx.delete(taskTags).where(inArray(taskTags.tagId, db.select({ id: tags.id }).from(tags).where(eq(tags.userId, userId))));
+  await tx.delete(customFieldValues).where(eq(customFieldValues.userId, userId));
+  await tx.delete(reminderDeliveries).where(eq(reminderDeliveries.userId, userId));
+  await tx.delete(checklistItems).where(eq(checklistItems.userId, userId));
+  await tx.delete(tasks).where(eq(tasks.userId, userId));
+  await tx.delete(customFieldDefinitions).where(eq(customFieldDefinitions.userId, userId));
+  await tx.delete(sections).where(eq(sections.userId, userId));
+  await tx.delete(repeatRules).where(eq(repeatRules.userId, userId));
+  await tx.delete(tags).where(eq(tags.userId, userId));
+  await tx.delete(dailyCadences).where(eq(dailyCadences.userId, userId));
+  await tx.delete(lists).where(eq(lists.userId, userId));
+}
+
+async function insertImportedRows(tx: ImportMutationDb, importedRows: ImportRows) {
+  if (importedRows.lists.length > 0) {
+    await tx.insert(lists).values(importedRows.lists as (typeof lists.$inferInsert)[]);
+  }
+  if (importedRows.sections.length > 0) {
+    await tx.insert(sections).values(importedRows.sections as (typeof sections.$inferInsert)[]);
+  }
+  if (importedRows.repeatRules.length > 0) {
+    await tx.insert(repeatRules).values(importedRows.repeatRules as (typeof repeatRules.$inferInsert)[]);
+  }
+  if (importedRows.customFieldDefinitions.length > 0) {
+    await tx.insert(customFieldDefinitions).values(importedRows.customFieldDefinitions as (typeof customFieldDefinitions.$inferInsert)[]);
+  }
+  if (importedRows.tasks.length > 0) {
+    await tx.insert(tasks).values(importedRows.tasks as (typeof tasks.$inferInsert)[]);
+  }
+  if (importedRows.checklistItems.length > 0) {
+    await tx.insert(checklistItems).values(importedRows.checklistItems as (typeof checklistItems.$inferInsert)[]);
+  }
+  if (importedRows.tags.length > 0) {
+    await tx.insert(tags).values(importedRows.tags as (typeof tags.$inferInsert)[]);
+  }
+  if (importedRows.taskTags.length > 0) {
+    await tx.insert(taskTags).values(importedRows.taskTags as (typeof taskTags.$inferInsert)[]);
+  }
+  if (importedRows.customFieldValues.length > 0) {
+    await tx.insert(customFieldValues).values(importedRows.customFieldValues as (typeof customFieldValues.$inferInsert)[]);
+  }
+  if (importedRows.reminderDeliveries.length > 0) {
+    await tx.insert(reminderDeliveries).values(importedRows.reminderDeliveries as (typeof reminderDeliveries.$inferInsert)[]);
+  }
+  if (importedRows.dailyCadences.length > 0) {
+    await tx.insert(dailyCadences).values(importedRows.dailyCadences as (typeof dailyCadences.$inferInsert)[]);
+  }
 }
 
 function getTaskTagRows(payload: ExportPayload, importedTasks: JsonRecord[], importedTags: JsonRecord[]): JsonRecord[] {
@@ -220,6 +294,170 @@ function pickColumns(row: JsonRecord, columns: readonly string[]): JsonRecord {
 function isPlainRecord(value: unknown): value is JsonRecord {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
+
+function validateRows(key: ExportDataKey, rows: JsonRecord[]) {
+  const schema = importRowSchemas[key];
+  for (const row of rows) {
+    for (const [column, rule] of Object.entries(schema)) {
+      if (!rule(row[column])) {
+        throw new Error(`Invalid import row: ${key}.${column}`);
+      }
+    }
+  }
+}
+
+function idSet(rows: JsonRecord[]): Set<string> {
+  return new Set(rows.map((row) => row.id).filter(isNonEmptyString));
+}
+
+function isStringInSet(value: unknown, values: Set<string>): value is string {
+  return isNonEmptyString(value) && values.has(value);
+}
+
+function isOptionalStringInSet(value: unknown, values: Set<string>): value is string | null | undefined {
+  return value === null || value === undefined || isStringInSet(value, values);
+}
+
+function requiredString(value: unknown): value is string {
+  return typeof value === "string";
+}
+
+function requiredNonEmptyString(value: unknown): value is string {
+  return isNonEmptyString(value);
+}
+
+function optionalString(value: unknown): value is string | null | undefined {
+  return value === null || value === undefined || typeof value === "string";
+}
+
+function requiredNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function optionalNumber(value: unknown): value is number | null | undefined {
+  return value === null || value === undefined || requiredNumber(value);
+}
+
+function requiredBoolean(value: unknown): value is boolean {
+  return typeof value === "boolean";
+}
+
+type RowRule = (value: unknown) => boolean;
+
+const importRowSchemas: Record<ExportDataKey, Record<string, RowRule>> = {
+  lists: {
+    id: requiredNonEmptyString,
+    userId: requiredNonEmptyString,
+    name: requiredString,
+    color: optionalString,
+    sortOrder: requiredNumber,
+    archivedAt: optionalString,
+    createdAt: requiredString,
+    updatedAt: requiredString
+  },
+  sections: {
+    id: requiredNonEmptyString,
+    userId: requiredNonEmptyString,
+    listId: requiredNonEmptyString,
+    name: requiredString,
+    sortOrder: requiredNumber,
+    createdAt: requiredString,
+    updatedAt: requiredString
+  },
+  repeatRules: {
+    id: requiredNonEmptyString,
+    userId: requiredNonEmptyString,
+    mode: requiredString,
+    frequency: requiredString,
+    interval: requiredNumber,
+    daysOfWeekJson: optionalString,
+    dayOfMonth: optionalNumber,
+    isMonthEnd: requiredBoolean,
+    createdAt: requiredString,
+    updatedAt: requiredString
+  },
+  tasks: {
+    id: requiredNonEmptyString,
+    userId: requiredNonEmptyString,
+    listId: optionalString,
+    sectionId: optionalString,
+    title: requiredString,
+    notes: optionalString,
+    status: requiredString,
+    priority: requiredString,
+    dueDate: optionalString,
+    startAt: optionalString,
+    reminderAt: optionalString,
+    completedAt: optionalString,
+    sortOrder: requiredNumber,
+    repeatRuleId: optionalString,
+    createdAt: requiredString,
+    updatedAt: requiredString,
+    deletedAt: optionalString
+  },
+  checklistItems: {
+    id: requiredNonEmptyString,
+    userId: requiredNonEmptyString,
+    taskId: requiredNonEmptyString,
+    title: requiredString,
+    checked: requiredBoolean,
+    sortOrder: requiredNumber,
+    createdAt: requiredString,
+    updatedAt: requiredString
+  },
+  tags: {
+    id: requiredNonEmptyString,
+    userId: requiredNonEmptyString,
+    name: requiredString,
+    color: optionalString
+  },
+  taskTags: {
+    taskId: requiredNonEmptyString,
+    tagId: requiredNonEmptyString
+  },
+  customFieldDefinitions: {
+    id: requiredNonEmptyString,
+    userId: requiredNonEmptyString,
+    listId: requiredNonEmptyString,
+    name: requiredString,
+    type: requiredString,
+    optionsJson: optionalString,
+    sortOrder: requiredNumber,
+    createdAt: requiredString,
+    updatedAt: requiredString
+  },
+  customFieldValues: {
+    id: requiredNonEmptyString,
+    userId: requiredNonEmptyString,
+    taskId: requiredNonEmptyString,
+    fieldId: requiredNonEmptyString,
+    valueJson: requiredString,
+    updatedAt: requiredString
+  },
+  reminderDeliveries: {
+    id: requiredNonEmptyString,
+    userId: requiredNonEmptyString,
+    taskId: requiredNonEmptyString,
+    reminderAt: requiredString,
+    channel: requiredString,
+    status: requiredString,
+    attemptCount: requiredNumber,
+    lastError: optionalString,
+    sentAt: optionalString,
+    createdAt: requiredString
+  },
+  dailyCadences: {
+    id: requiredNonEmptyString,
+    userId: requiredNonEmptyString,
+    date: requiredString,
+    focusText: optionalString,
+    energyLevel: optionalNumber,
+    mood: optionalString,
+    reviewText: optionalString,
+    createdAt: requiredString,
+    updatedAt: requiredString
+  }
+};
 
 const listColumns = ["id", "userId", "name", "color", "sortOrder", "archivedAt", "createdAt", "updatedAt"] as const;
 const sectionColumns = ["id", "userId", "listId", "name", "sortOrder", "createdAt", "updatedAt"] as const;
