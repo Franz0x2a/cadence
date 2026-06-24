@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app";
-import { validateImportPayload } from "../src/services/import-export-service";
+import { importUserData, validateImportPayload } from "../src/services/import-export-service";
+import type { ExportPayload } from "../src/services/import-export-service";
 
 type QueryResult = unknown[] | ((query: QueryCall) => unknown[]);
 
@@ -25,6 +26,7 @@ const dbState = vi.hoisted(() => ({
   inserts: [] as Array<{ table: unknown; values: unknown }>,
   deletes: [] as Array<{ table: unknown; where?: unknown }>,
   transactionCalls: 0,
+  failInsertTable: undefined as unknown,
   setQueryResults(results: QueryResult[]) {
     this.queryResults = [...results];
   },
@@ -34,6 +36,7 @@ const dbState = vi.hoisted(() => ({
     this.inserts = [];
     this.deletes = [];
     this.transactionCalls = 0;
+    this.failInsertTable = undefined;
   }
 }));
 
@@ -79,17 +82,32 @@ function createDbMock(): DbMock {
   const db = createDbMockBase();
   db.transaction = async <T>(callback: (tx: DbMock) => Promise<T> | T) => {
     dbState.transactionCalls += 1;
-    return callback(db);
+    const staged = {
+      inserts: [] as Array<{ table: unknown; values: unknown }>,
+      deletes: [] as Array<{ table: unknown; where?: unknown }>
+    };
+    const tx = createDbMockBase(staged);
+    const result = await callback(tx);
+    dbState.inserts.push(...staged.inserts);
+    dbState.deletes.push(...staged.deletes);
+    return result;
   };
   return db;
 }
 
-function createDbMockBase(): DbMock {
+function createDbMockBase(staged?: {
+  inserts: Array<{ table: unknown; values: unknown }>;
+  deletes: Array<{ table: unknown; where?: unknown }>;
+}): DbMock {
+  const target = staged ?? dbState;
   return {
     select: (selected?: Record<string, unknown>) => createSelectBuilder(selected),
     insert: (table: unknown) => ({
       values(values: unknown) {
-        dbState.inserts.push({ table, values });
+        if (table === dbState.failInsertTable) {
+          return Promise.reject(new Error("insert failed"));
+        }
+        target.inserts.push({ table, values });
         return Promise.resolve();
       }
     }),
@@ -98,7 +116,7 @@ function createDbMockBase(): DbMock {
       return {
         where(condition: unknown) {
           call.where = condition;
-          dbState.deletes.push(call);
+          target.deletes.push(call);
           return Promise.resolve();
         }
       };
@@ -338,8 +356,7 @@ describe("import/export routes", () => {
     expect(dbState.inserts).toHaveLength(0);
   });
 
-  it("filters rows that reference foreign keys outside the imported payload", async () => {
-    const { checklistItems, customFieldValues, reminderDeliveries, tasks } = await import("../src/db/schema");
+  it("rejects rows that reference foreign keys outside the imported payload without mutating data", async () => {
     const payload = createExportPayload({
       lists: [
         {
@@ -349,6 +366,17 @@ describe("import/export routes", () => {
           color: null,
           sortOrder: 1000,
           archivedAt: null,
+          createdAt: "2026-06-01T00:00:00.000Z",
+          updatedAt: "2026-06-01T00:00:00.000Z"
+        }
+      ],
+      sections: [
+        {
+          id: "section_external_list",
+          userId: "usr_other",
+          listId: "list_external",
+          name: "External list",
+          sortOrder: 1000,
           createdAt: "2026-06-01T00:00:00.000Z",
           updatedAt: "2026-06-01T00:00:00.000Z"
         }
@@ -426,6 +454,17 @@ describe("import/export routes", () => {
           sortOrder: 1000,
           createdAt: "2026-06-01T00:00:00.000Z",
           updatedAt: "2026-06-01T00:00:00.000Z"
+        },
+        {
+          id: "field_external_list",
+          userId: "usr_other",
+          listId: "list_external",
+          name: "External list field",
+          type: "text",
+          optionsJson: null,
+          sortOrder: 2000,
+          createdAt: "2026-06-01T00:00:00.000Z",
+          updatedAt: "2026-06-01T00:00:00.000Z"
         }
       ],
       customFieldValues: [
@@ -486,45 +525,89 @@ describe("import/export routes", () => {
       method: "POST",
       body: JSON.stringify({ overwrite: true, payload })
     });
-    const body = await response.json();
 
-    expect(response.status).toBe(200);
-    expect(body).toMatchObject({
-      ok: true,
-      summary: {
-        tasks: 1,
-        checklistItems: 1,
-        customFieldValues: 1,
-        reminderDeliveries: 1
-      }
+    await expect(response.json()).resolves.toEqual({ error: "Invalid import payload" });
+    expect(response.status).toBe(400);
+    expect(validateImportPayload(payload)).toBe(false);
+    expect(dbState.transactionCalls).toBe(0);
+    expect(dbState.deletes).toHaveLength(0);
+    expect(dbState.inserts).toHaveLength(0);
+    expect(payload.data.sections).toHaveLength(1);
+    expect(payload.data.tasks).toHaveLength(2);
+    expect(payload.data.checklistItems).toHaveLength(2);
+    expect(payload.data.customFieldDefinitions).toHaveLength(2);
+    expect(payload.data.customFieldValues).toHaveLength(3);
+    expect(payload.data.reminderDeliveries).toHaveLength(2);
+  });
+
+  it("rejects tasks whose section belongs to a different list", async () => {
+    const payload = createExportPayload({
+      lists: [
+        createListRow({ id: "list_task" }),
+        createListRow({ id: "list_section" })
+      ],
+      sections: [createSectionRow({ id: "section_other", listId: "list_section" })],
+      tasks: [createTaskRow({ id: "task_imported", listId: "list_task", sectionId: "section_other" })]
     });
+
+    const response = await apiRequest("/api/import", {
+      method: "POST",
+      body: JSON.stringify({ overwrite: true, payload })
+    });
+
+    await expect(response.json()).resolves.toEqual({ error: "Invalid import payload" });
+    expect(response.status).toBe(400);
+    expect(validateImportPayload(payload)).toBe(false);
+    expect(dbState.transactionCalls).toBe(0);
+    expect(dbState.deletes).toHaveLength(0);
+    expect(dbState.inserts).toHaveLength(0);
+  });
+
+  it("rejects custom field values whose field belongs to a different task list", async () => {
+    const payload = createExportPayload({
+      lists: [
+        createListRow({ id: "list_task" }),
+        createListRow({ id: "list_field" })
+      ],
+      tasks: [createTaskRow({ id: "task_imported", listId: "list_task" })],
+      customFieldDefinitions: [createCustomFieldDefinitionRow({ id: "field_imported", listId: "list_field" })],
+      customFieldValues: [
+        {
+          id: "field_value_imported",
+          userId: "usr_other",
+          taskId: "task_imported",
+          fieldId: "field_imported",
+          valueJson: "\"bad\"",
+          updatedAt: "2026-06-01T00:00:00.000Z"
+        }
+      ]
+    });
+
+    const response = await apiRequest("/api/import", {
+      method: "POST",
+      body: JSON.stringify({ overwrite: true, payload })
+    });
+
+    await expect(response.json()).resolves.toEqual({ error: "Invalid import payload" });
+    expect(response.status).toBe(400);
+    expect(validateImportPayload(payload)).toBe(false);
+    expect(dbState.transactionCalls).toBe(0);
+    expect(dbState.deletes).toHaveLength(0);
+    expect(dbState.inserts).toHaveLength(0);
+  });
+
+  it("rolls back staged deletes and inserts when an insert fails during import", async () => {
+    const { tasks } = await import("../src/db/schema");
+    dbState.failInsertTable = tasks;
+    const payload = createExportPayload({
+      lists: [createListRow({ id: "list_imported" })],
+      tasks: [createTaskRow({ id: "task_imported", listId: "list_imported" })]
+    });
+
+    await expect(importUserData(env, "usr_1", payload)).rejects.toThrow("insert failed");
     expect(dbState.transactionCalls).toBe(1);
-    expect(dbState.inserts).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          table: tasks,
-          values: [expect.objectContaining({ id: "task_imported", listId: "list_imported" })]
-        }),
-        expect.objectContaining({
-          table: checklistItems,
-          values: [expect.objectContaining({ id: "checklist_imported", taskId: "task_imported" })]
-        }),
-        expect.objectContaining({
-          table: customFieldValues,
-          values: [expect.objectContaining({ id: "field_value_imported", taskId: "task_imported", fieldId: "field_imported" })]
-        }),
-        expect.objectContaining({
-          table: reminderDeliveries,
-          values: [expect.objectContaining({ id: "delivery_imported", taskId: "task_imported" })]
-        })
-      ])
-    );
-    const insertedValuesJson = JSON.stringify(dbState.inserts.map((operation) => operation.values));
-    expect(insertedValuesJson).not.toContain("task_external_list");
-    expect(insertedValuesJson).not.toContain("checklist_external_task");
-    expect(insertedValuesJson).not.toContain("field_value_external_field");
-    expect(insertedValuesJson).not.toContain("field_value_external_task");
-    expect(insertedValuesJson).not.toContain("delivery_external_task");
+    expect(dbState.deletes).toHaveLength(0);
+    expect(dbState.inserts).toHaveLength(0);
   });
 
   it("overwrites current-user data, rewrites direct userId fields, and returns a summary", async () => {
@@ -564,11 +647,7 @@ describe("import/export routes", () => {
         }
       ],
       tags: [{ id: "tag_imported", userId: "usr_other", name: "Imported tag", color: null }],
-      taskTags: [
-        { taskId: "task_imported", tagId: "tag_imported" },
-        { taskId: "task_other", tagId: "tag_imported" },
-        { taskId: "task_imported", tagId: "tag_other" }
-      ]
+      taskTags: [{ taskId: "task_imported", tagId: "tag_imported" }]
     });
 
     const response = await apiRequest("/api/import", {
@@ -621,7 +700,7 @@ describe("import/export routes", () => {
   });
 });
 
-function createExportPayload(data: Partial<Record<string, unknown[]>> = {}) {
+function createExportPayload(data: Partial<Record<string, unknown[]>> = {}): ExportPayload {
   return {
     version: 1,
     exportedAt: "2026-06-23T10:00:00.000Z",
@@ -640,5 +719,70 @@ function createExportPayload(data: Partial<Record<string, unknown[]>> = {}) {
       dailyCadences: [],
       ...data
     }
+  };
+}
+
+function createListRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "list_imported",
+    userId: "usr_other",
+    name: "Imported",
+    color: null,
+    sortOrder: 1000,
+    archivedAt: null,
+    createdAt: "2026-06-01T00:00:00.000Z",
+    updatedAt: "2026-06-01T00:00:00.000Z",
+    ...overrides
+  };
+}
+
+function createSectionRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "section_imported",
+    userId: "usr_other",
+    listId: "list_imported",
+    name: "Imported section",
+    sortOrder: 1000,
+    createdAt: "2026-06-01T00:00:00.000Z",
+    updatedAt: "2026-06-01T00:00:00.000Z",
+    ...overrides
+  };
+}
+
+function createTaskRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "task_imported",
+    userId: "usr_other",
+    listId: "list_imported",
+    sectionId: null,
+    title: "Imported task",
+    notes: null,
+    status: "open",
+    priority: "none",
+    dueDate: null,
+    startAt: null,
+    reminderAt: null,
+    completedAt: null,
+    sortOrder: 1000,
+    repeatRuleId: null,
+    createdAt: "2026-06-01T00:00:00.000Z",
+    updatedAt: "2026-06-01T00:00:00.000Z",
+    deletedAt: null,
+    ...overrides
+  };
+}
+
+function createCustomFieldDefinitionRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "field_imported",
+    userId: "usr_other",
+    listId: "list_imported",
+    name: "Imported field",
+    type: "text",
+    optionsJson: null,
+    sortOrder: 1000,
+    createdAt: "2026-06-01T00:00:00.000Z",
+    updatedAt: "2026-06-01T00:00:00.000Z",
+    ...overrides
   };
 }

@@ -181,41 +181,42 @@ function normalizeImportPayload(payload: ExportPayload, userId: string): ImportR
   validateRows("dailyCadences", importedDailyCadences);
 
   const listIds = idSet(importedLists);
-  const sectionIds = idSet(importedSections);
   const repeatRuleIds = idSet(importedRepeatRules);
+  const sectionIds = idSet(importedSections);
+  const taskIds = idSet(importedTasks);
   const tagIds = idSet(importedTags);
+  const fieldIds = idSet(importedCustomFieldDefinitions);
+  const importedTaskTags = getTaskTagRows(payload);
+  const importedCustomFieldValues = rewriteUserIdRows(payload, "customFieldValues", customFieldValueColumns, userId);
+  const importedReminderDeliveries = rewriteUserIdRows(payload, "reminderDeliveries", reminderDeliveryColumns, userId);
 
-  const closedSections = importedSections.filter((section) => isStringInSet(section.listId, listIds));
-  const closedSectionIds = idSet(closedSections);
-  const closedCustomFieldDefinitions = importedCustomFieldDefinitions.filter((field) => isStringInSet(field.listId, listIds));
-  const closedCustomFieldDefinitionIds = idSet(closedCustomFieldDefinitions);
-  const closedTasks = importedTasks.filter(
-    (task) =>
-      isOptionalStringInSet(task.listId, listIds) &&
-      isOptionalStringInSet(task.sectionId, closedSectionIds) &&
-      isOptionalStringInSet(task.repeatRuleId, repeatRuleIds)
-  );
-  const closedTaskIds = idSet(closedTasks);
-  const closedChecklistItems = importedChecklistItems.filter((item) => isStringInSet(item.taskId, closedTaskIds));
-  const closedTaskTags = getTaskTagRows(payload, closedTasks, importedTags);
-  const closedCustomFieldValues = rewriteUserIdRows(payload, "customFieldValues", customFieldValueColumns, userId).filter(
-    (value) => isStringInSet(value.taskId, closedTaskIds) && isStringInSet(value.fieldId, closedCustomFieldDefinitionIds)
-  );
-  const closedReminderDeliveries = rewriteUserIdRows(payload, "reminderDeliveries", reminderDeliveryColumns, userId).filter((delivery) =>
-    isStringInSet(delivery.taskId, closedTaskIds)
-  );
+  assertImportRelationships({
+    listIds,
+    sectionIds,
+    repeatRuleIds,
+    taskIds,
+    tagIds,
+    fieldIds,
+    sections: importedSections,
+    customFieldDefinitions: importedCustomFieldDefinitions,
+    tasks: importedTasks,
+    checklistItems: importedChecklistItems,
+    taskTags: importedTaskTags,
+    customFieldValues: importedCustomFieldValues,
+    reminderDeliveries: importedReminderDeliveries
+  });
 
   return {
     lists: importedLists,
-    sections: closedSections,
+    sections: importedSections,
     repeatRules: importedRepeatRules,
-    tasks: closedTasks,
-    checklistItems: closedChecklistItems,
+    tasks: importedTasks,
+    checklistItems: importedChecklistItems,
     tags: importedTags,
-    taskTags: closedTaskTags,
-    customFieldDefinitions: closedCustomFieldDefinitions,
-    customFieldValues: closedCustomFieldValues,
-    reminderDeliveries: closedReminderDeliveries,
+    taskTags: importedTaskTags,
+    customFieldDefinitions: importedCustomFieldDefinitions,
+    customFieldValues: importedCustomFieldValues,
+    reminderDeliveries: importedReminderDeliveries,
     dailyCadences: importedDailyCadences
   };
 }
@@ -278,13 +279,94 @@ async function insertImportedRows(tx: ImportMutationDb, importedRows: ImportRows
   }
 }
 
-function getTaskTagRows(payload: ExportPayload, importedTasks: JsonRecord[], importedTags: JsonRecord[]): JsonRecord[] {
-  const taskIds = new Set(importedTasks.map((task) => task.id).filter(isNonEmptyString));
-  const tagIds = new Set(importedTags.map((tag) => tag.id).filter(isNonEmptyString));
+function getTaskTagRows(payload: ExportPayload): JsonRecord[] {
+  return getRows(payload, "taskTags").map((row) => pickColumns(row, taskTagColumns));
+}
 
-  return getRows(payload, "taskTags")
-    .map((row) => pickColumns(row, taskTagColumns))
-    .filter((row) => isNonEmptyString(row.taskId) && isNonEmptyString(row.tagId) && taskIds.has(row.taskId) && tagIds.has(row.tagId));
+function assertImportRelationships(params: {
+  listIds: Set<string>;
+  sectionIds: Set<string>;
+  repeatRuleIds: Set<string>;
+  taskIds: Set<string>;
+  tagIds: Set<string>;
+  fieldIds: Set<string>;
+  sections: JsonRecord[];
+  customFieldDefinitions: JsonRecord[];
+  tasks: JsonRecord[];
+  checklistItems: JsonRecord[];
+  taskTags: JsonRecord[];
+  customFieldValues: JsonRecord[];
+  reminderDeliveries: JsonRecord[];
+}) {
+  const sectionsById = rowMap(params.sections);
+  const tasksById = rowMap(params.tasks);
+  const fieldsById = rowMap(params.customFieldDefinitions);
+
+  for (const section of params.sections) {
+    assertStringInSet(section.listId, params.listIds);
+  }
+
+  for (const field of params.customFieldDefinitions) {
+    assertStringInSet(field.listId, params.listIds);
+  }
+
+  for (const task of params.tasks) {
+    assertOptionalStringInSet(task.listId, params.listIds);
+    assertOptionalStringInSet(task.sectionId, params.sectionIds);
+    assertOptionalStringInSet(task.repeatRuleId, params.repeatRuleIds);
+    if (isNonEmptyString(task.sectionId)) {
+      if (!isNonEmptyString(task.listId)) {
+        throw new Error("Invalid import relationship: tasks.sectionId requires listId");
+      }
+      const section = sectionsById.get(task.sectionId);
+      if (section?.listId !== task.listId) {
+        throw new Error("Invalid import relationship: tasks.sectionId");
+      }
+    }
+  }
+
+  for (const item of params.checklistItems) {
+    assertStringInSet(item.taskId, params.taskIds);
+  }
+
+  for (const taskTag of params.taskTags) {
+    assertStringInSet(taskTag.taskId, params.taskIds);
+    assertStringInSet(taskTag.tagId, params.tagIds);
+  }
+
+  for (const value of params.customFieldValues) {
+    assertStringInSet(value.taskId, params.taskIds);
+    assertStringInSet(value.fieldId, params.fieldIds);
+    if (!isNonEmptyString(value.taskId) || !isNonEmptyString(value.fieldId)) {
+      throw new Error("Invalid import relationship: customFieldValues.fieldId");
+    }
+
+    const task = tasksById.get(value.taskId);
+    const field = fieldsById.get(value.fieldId);
+    if (!isNonEmptyString(task?.listId) || field?.listId !== task.listId) {
+      throw new Error("Invalid import relationship: customFieldValues.fieldId");
+    }
+  }
+
+  for (const delivery of params.reminderDeliveries) {
+    assertStringInSet(delivery.taskId, params.taskIds);
+  }
+}
+
+function rowMap(rows: JsonRecord[]): Map<string, JsonRecord> {
+  return new Map(rows.filter((row): row is JsonRecord & { id: string } => isNonEmptyString(row.id)).map((row) => [row.id, row]));
+}
+
+function assertStringInSet(value: unknown, values: Set<string>) {
+  if (!isStringInSet(value, values)) {
+    throw new Error("Invalid import relationship");
+  }
+}
+
+function assertOptionalStringInSet(value: unknown, values: Set<string>) {
+  if (!isOptionalStringInSet(value, values)) {
+    throw new Error("Invalid import relationship");
+  }
 }
 
 function pickColumns(row: JsonRecord, columns: readonly string[]): JsonRecord {
