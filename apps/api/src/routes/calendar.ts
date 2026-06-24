@@ -1,4 +1,4 @@
-import { addDays, formatDateOnly, parseDateOnly } from "@cadence/shared";
+import { addDays, formatDateOnly, isValidDateOnly, parseDateOnly } from "@cadence/shared";
 import { and, asc, eq, gte, isNull, lte } from "drizzle-orm";
 import { Hono } from "hono";
 import type { AppBindings } from "../app";
@@ -121,5 +121,5 @@ function isValidMonth(month: string | undefined): month is string {
   }
 
   const monthNumber = Number(match[2]);
-  return monthNumber >= 1 && monthNumber <= 12;
+  return monthNumber >= 1 && monthNumber <= 12 && isValidDateOnly(`${month}-01`);
 }

@@ -451,11 +451,14 @@ describe("calendar routes", () => {
     expect(body.days[28]?.date).toBe("2028-02-29");
   });
 
-  it.each(["", "?month=2026-6", "?month=2026-13", "?month=bad"])("returns 400 for invalid month query %s", async (query) => {
-    const response = await apiRequest(`/api/calendar/month${query}`);
+  it.each(["", "?month=0000-01", "?month=0099-12", "?month=2026-6", "?month=2026-13", "?month=bad"])(
+    "returns 400 for invalid month query %s",
+    async (query) => {
+      const response = await apiRequest(`/api/calendar/month${query}`);
 
-    await expect(response.json()).resolves.toEqual({ error: "Invalid month" });
-    expect(response.status).toBe(400);
-    expect(dbState.queryCalls).toHaveLength(0);
-  });
+      await expect(response.json()).resolves.toEqual({ error: "Invalid month" });
+      expect(response.status).toBe(400);
+      expect(dbState.queryCalls).toHaveLength(0);
+    }
+  );
 });
