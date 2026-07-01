@@ -3,12 +3,13 @@ import { NotificationSettings } from "../components/settings/notification-settin
 
 export function SettingsPage() {
   return (
-    <section className="mx-auto w-full max-w-4xl px-4 py-5 sm:px-6">
-      <header className="mb-4 flex h-9 items-center">
-        <h2 className="truncate text-xl font-semibold text-neutral-950">设置</h2>
+    <section className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 lg:py-8">
+      <header className="mb-5 border-b-2 border-[#1b1b1a] pb-4">
+        <div className="mb-3 text-[11px] font-bold uppercase tracking-[0.18em] text-[#5c5550]">Controls</div>
+        <h2 className="truncate text-5xl font-black leading-none tracking-normal text-[#1b1b1a] sm:text-6xl">设置</h2>
       </header>
 
-      <div className="space-y-4">
+      <div className="grid gap-4 lg:grid-cols-2">
         <NotificationSettings />
         <ImportExportSettings />
       </div>

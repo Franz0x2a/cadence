@@ -30,6 +30,7 @@ describe("TaskList", () => {
   it("renders task titles", () => {
     render(<TaskList tasks={tasks} onSelect={() => undefined} />);
 
+    expect(screen.getByRole("list", { name: "日计划任务列表" })).toBeInTheDocument();
     expect(screen.getByText("整理收集箱")).toBeInTheDocument();
     expect(screen.getByText("归档已完成事项")).toBeInTheDocument();
   });
@@ -39,7 +40,7 @@ describe("TaskList", () => {
 
     render(<TaskList tasks={tasks} onSelect={onSelect} />);
 
-    await userEvent.click(screen.getByRole("button", { name: /整理收集箱/ }));
+    await userEvent.click(screen.getByRole("button", { name: "整理收集箱，日期 06/23" }));
 
     expect(onSelect).toHaveBeenCalledWith("task-1");
   });

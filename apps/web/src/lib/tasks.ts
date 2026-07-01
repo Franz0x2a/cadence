@@ -19,7 +19,11 @@ export function taskQueryKey(query: TaskQuery) {
 }
 
 export async function fetchTasks(query: TaskQuery): Promise<TaskListItem[]> {
-  const response = await apiFetch<{ tasks: TaskListItem[] }>(`/api/tasks?${buildTaskSearchParams(query)}`);
+  const response = await apiFetch<unknown>(`/api/tasks?${buildTaskSearchParams(query)}`);
+
+  if (!isTaskResponse(response)) {
+    throw new Error("任务响应格式无效");
+  }
 
   return response.tasks;
 }
@@ -55,4 +59,13 @@ function buildTaskSearchParams(query: TaskQuery) {
   }
 
   return params.toString();
+}
+
+function isTaskResponse(value: unknown): value is { tasks: TaskListItem[] } {
+  return Boolean(
+    value &&
+      typeof value === "object" &&
+      "tasks" in value &&
+      Array.isArray((value as { tasks?: unknown }).tasks)
+  );
 }

@@ -34,26 +34,29 @@ export function QuickAdd({ onAdd, placeholder = "添加任务" }: QuickAddProps)
 
   return (
     <div>
-      <form className="flex h-11 items-center gap-2 border-y border-neutral-200 bg-white px-3" onSubmit={handleSubmit}>
+      <form className="flex min-h-12 items-center gap-2 border-y border-[#1b1b1a] bg-[#fbfaf6]" onSubmit={handleSubmit}>
+        <span className="hidden self-stretch border-r border-[#d8d2c2] px-3 py-3 font-mono text-[11px] uppercase tracking-[0.18em] text-[#5c5550] sm:block">
+          Add
+        </span>
         <input
           aria-label="添加任务"
           value={title}
           onChange={(event) => setTitle(event.target.value)}
           placeholder={placeholder}
           disabled={isSubmitting}
-          className="h-9 min-w-0 flex-1 bg-transparent text-sm text-neutral-950 outline-none placeholder:text-neutral-400"
+          className="h-11 min-w-0 flex-1 bg-transparent px-3 text-sm font-semibold text-[#1b1b1a] outline-none placeholder:text-[#8f887b]"
         />
         <button
           type="submit"
           disabled={isSubmitting || !title.trim()}
-          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-neutral-300 text-neutral-700 transition hover:bg-neutral-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 disabled:cursor-not-allowed disabled:text-neutral-400"
+          className="mr-2 inline-flex h-8 w-8 items-center justify-center border border-[#1b1b1a] bg-[#1b1b1a] text-[#fbfaf6] transition hover:bg-[#a6300e] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1b1b1a] disabled:cursor-not-allowed disabled:border-[#d8d2c2] disabled:bg-transparent disabled:text-[#8f887b]"
           aria-label="新增任务"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
         </button>
       </form>
       {error ? (
-        <p role="alert" className="min-w-0 break-words border-b border-red-100 bg-red-50 px-3 py-2 text-center text-sm text-red-700">
+        <p role="alert" className="min-w-0 break-words border-b border-[#a6300e] bg-[#fff4ee] px-3 py-2 text-center text-sm font-semibold text-[#a6300e]">
           {error}
         </p>
       ) : null}

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiFetch } from "../src/lib/api";
 import type { ApiError } from "../src/lib/api";
+import { fetchTasks } from "../src/lib/tasks";
 
 describe("apiFetch", () => {
   afterEach(() => {
@@ -86,5 +87,22 @@ describe("apiFetch", () => {
 
     expect(init?.body).toBe(body);
     expect(headers.has("Content-Type")).toBe(false);
+  });
+});
+
+describe("fetchTasks", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("rejects task responses that do not contain a tasks array", async () => {
+    vi.spyOn(window, "fetch").mockResolvedValue(
+      new Response("<!doctype html>", {
+        status: 200,
+        headers: { "Content-Type": "text/html" }
+      })
+    );
+
+    await expect(fetchTasks({ view: "inbox" })).rejects.toThrow("任务响应格式无效");
   });
 });

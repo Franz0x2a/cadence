@@ -17,9 +17,9 @@ describe("login page", () => {
     render(<App />);
 
     expect(screen.getByRole("heading", { name: "Cadence" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Email")).toBeInTheDocument();
-    expect(screen.getByLabelText("Password")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Log in" })).toBeInTheDocument();
+    expect(screen.getByLabelText("邮箱")).toBeInTheDocument();
+    expect(screen.getByLabelText("密码")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "登录" })).toBeInTheDocument();
   });
 
   it("displays the API error when login fails", async () => {
@@ -32,9 +32,9 @@ describe("login page", () => {
 
     render(<App />);
 
-    await userEvent.type(screen.getByLabelText("Email"), "person@example.com");
-    await userEvent.type(screen.getByLabelText("Password"), "wrong-password");
-    await userEvent.click(screen.getByRole("button", { name: "Log in" }));
+    await userEvent.type(screen.getByLabelText("邮箱"), "person@example.com");
+    await userEvent.type(screen.getByLabelText("密码"), "wrong-password");
+    await userEvent.click(screen.getByRole("button", { name: "登录" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Invalid email or password");
   });
@@ -49,9 +49,9 @@ describe("login page", () => {
 
     render(<App />);
 
-    await userEvent.type(screen.getByLabelText("Email"), "person@example.com");
-    await userEvent.type(screen.getByLabelText("Password"), "correct-password");
-    await userEvent.click(screen.getByRole("button", { name: "Log in" }));
+    await userEvent.type(screen.getByLabelText("邮箱"), "person@example.com");
+    await userEvent.type(screen.getByLabelText("密码"), "correct-password");
+    await userEvent.click(screen.getByRole("button", { name: "登录" }));
 
     await waitFor(() => {
       expect(window.location.pathname).toBe("/app/inbox");

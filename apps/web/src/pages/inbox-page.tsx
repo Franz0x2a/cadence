@@ -18,6 +18,12 @@ export interface TaskPageProps {
 
 export function TaskPage({ title, taskQuery, createContext, emptyLabel, childrenBeforeQuickAdd }: TaskPageProps) {
   const queryClient = useQueryClient();
+  const todayLabel = new Intl.DateTimeFormat("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    weekday: "short"
+  }).format(new Date());
   const queryKey = taskQueryKey(taskQuery);
   const tasksQuery = useQuery({
     queryKey,
@@ -36,9 +42,13 @@ export function TaskPage({ title, taskQuery, createContext, emptyLabel, children
   });
 
   return (
-    <section className="mx-auto w-full max-w-4xl px-4 py-5 sm:px-6">
-      <header className="mb-4 flex h-9 items-center">
-        <h2 className="truncate text-xl font-semibold text-neutral-950">{title}</h2>
+    <section className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 lg:py-8">
+      <header className="mb-5 border-b-2 border-[#1b1b1a] pb-4">
+        <div className="mb-3 flex items-center justify-between gap-3 text-[11px] font-bold uppercase tracking-[0.18em] text-[#5c5550]">
+          <span>Daily index</span>
+          <span>{todayLabel}</span>
+        </div>
+        <h2 className="truncate text-5xl font-black leading-none tracking-normal text-[#1b1b1a] sm:text-6xl">{title}</h2>
       </header>
 
       {childrenBeforeQuickAdd}
@@ -69,8 +79,11 @@ interface TaskListStateProps {
 function TaskListState({ tasks, isLoading, isError, error, emptyLabel }: TaskListStateProps) {
   if (isLoading) {
     return (
-      <div className="flex min-h-32 min-w-0 items-center justify-center border-y border-neutral-200 px-3 text-center text-sm text-neutral-500">
-        正在加载任务
+      <div className="grid min-h-36 min-w-0 place-items-center border-y border-[#d8d2c2] px-3 text-center">
+        <div>
+          <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#5c5550]">Loading</p>
+          <p className="mt-2 text-sm font-semibold text-[#1b1b1a]">正在加载任务</p>
+        </div>
       </div>
     );
   }
@@ -79,7 +92,7 @@ function TaskListState({ tasks, isLoading, isError, error, emptyLabel }: TaskLis
     return (
       <div
         role="alert"
-        className="flex min-h-32 min-w-0 items-center justify-center break-words border-y border-red-100 bg-red-50 px-3 text-center text-sm text-red-700"
+        className="flex min-h-36 min-w-0 items-center justify-center break-words border-y border-[#a6300e] bg-[#fff4ee] px-3 text-center text-sm font-semibold text-[#a6300e]"
       >
         {error?.message ?? "任务加载失败"}
       </div>

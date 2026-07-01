@@ -3,13 +3,19 @@
 @tailwind utilities;
 
 :root {
-  color: #151515;
-  background: #f5f5f2;
-  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  color: #1b1b1a;
+  background: #fbfaf6;
+  font-family: "Aptos", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  --cadence-paper: #fbfaf6;
+  --cadence-ink: #1b1b1a;
+  --cadence-muted: #5c5550;
+  --cadence-rule: #d8d2c2;
+  --cadence-brick: #a6300e;
+  --cadence-slate: #3e4a5c;
 }
 
 * {
@@ -20,9 +26,25 @@ body {
   min-width: 320px;
   min-height: 100vh;
   margin: 0;
+  background:
+    linear-gradient(rgba(216, 210, 194, 0.18) 1px, transparent 1px),
+    var(--cadence-paper);
+  background-size: 100% 32px;
 }
 
 button,
-input {
+input,
+textarea {
   font: inherit;
+}
+
+button,
+input,
+textarea {
+  border-radius: 0;
+}
+
+::selection {
+  background: #1b1b1a;
+  color: #fbfaf6;
 }
