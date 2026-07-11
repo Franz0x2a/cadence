@@ -3,6 +3,7 @@ package com.cadence.api.security;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Objects;
 
@@ -21,19 +22,34 @@ public class PasswordService {
     private static final int KEY_LENGTH_BYTES = 32;
 
     private final SecureRandom secureRandom = new SecureRandom();
+    private final KeyDeriver keyDeriver;
+
+    public PasswordService() {
+        this(PasswordService::deriveWithJce);
+    }
+
+    PasswordService(KeyDeriver keyDeriver) {
+        this.keyDeriver = Objects.requireNonNull(keyDeriver, "keyDeriver");
+    }
 
     public String hash(String password) {
         Objects.requireNonNull(password, "password");
+        char[] passwordBuffer = password.toCharArray();
         byte[] salt = new byte[SALT_LENGTH_BYTES];
+        byte[] key = null;
         secureRandom.nextBytes(salt);
 
         try {
-            byte[] key = derive(password, salt);
+            key = keyDeriver.derive(passwordBuffer, salt);
             return SCHEME + "$" + ITERATIONS + "$"
                     + Base64.getEncoder().encodeToString(salt) + "$"
                     + Base64.getEncoder().encodeToString(key);
         } catch (GeneralSecurityException error) {
-            throw new IllegalStateException(ALGORITHM + " is unavailable", error);
+            throw cryptoFailure(error);
+        } finally {
+            Arrays.fill(passwordBuffer, '\0');
+            Arrays.fill(salt, (byte) 0);
+            clear(key);
         }
     }
 
@@ -49,23 +65,37 @@ public class PasswordService {
             return false;
         }
 
+        char[] passwordBuffer = null;
+        byte[] salt = null;
+        byte[] expected = null;
+        byte[] actual = null;
         try {
-            byte[] salt = decodeCanonicalBase64(parts[2]);
-            byte[] expected = decodeCanonicalBase64(parts[3]);
+            salt = decodeCanonicalBase64(parts[2]);
+            expected = decodeCanonicalBase64(parts[3]);
             if (salt.length != SALT_LENGTH_BYTES || expected.length != KEY_LENGTH_BYTES) {
                 return false;
             }
 
-            byte[] actual = derive(password, salt);
+            passwordBuffer = password.toCharArray();
+            actual = keyDeriver.derive(passwordBuffer, salt);
             return MessageDigest.isEqual(actual, expected);
-        } catch (GeneralSecurityException | IllegalArgumentException error) {
+        } catch (IllegalArgumentException error) {
             return false;
+        } catch (GeneralSecurityException error) {
+            throw cryptoFailure(error);
+        } finally {
+            if (passwordBuffer != null) {
+                Arrays.fill(passwordBuffer, '\0');
+            }
+            clear(salt);
+            clear(expected);
+            clear(actual);
         }
     }
 
-    private static byte[] derive(String password, byte[] salt) throws GeneralSecurityException {
+    private static byte[] deriveWithJce(char[] password, byte[] salt) throws GeneralSecurityException {
         PBEKeySpec specification = new PBEKeySpec(
-                password.toCharArray(),
+                password,
                 salt,
                 ITERATIONS,
                 KEY_LENGTH_BYTES * Byte.SIZE);
@@ -73,6 +103,16 @@ public class PasswordService {
             return SecretKeyFactory.getInstance(ALGORITHM).generateSecret(specification).getEncoded();
         } finally {
             specification.clearPassword();
+        }
+    }
+
+    private static IllegalStateException cryptoFailure(GeneralSecurityException error) {
+        return new IllegalStateException(ALGORITHM + " operation failed", error);
+    }
+
+    private static void clear(byte[] value) {
+        if (value != null) {
+            Arrays.fill(value, (byte) 0);
         }
     }
 
@@ -86,5 +126,10 @@ public class PasswordService {
             throw new IllegalArgumentException("Non-canonical Base64 value");
         }
         return decoded;
+    }
+
+    @FunctionalInterface
+    interface KeyDeriver {
+        byte[] derive(char[] password, byte[] salt) throws GeneralSecurityException;
     }
 }
