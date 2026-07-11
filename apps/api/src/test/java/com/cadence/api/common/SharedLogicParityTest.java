@@ -1,5 +1,6 @@
 package com.cadence.api.common;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -17,6 +18,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 import com.cadence.api.common.RepeatCalculator.RepeatRule;
 import com.cadence.api.tasks.CreateTaskInput;
@@ -105,28 +107,35 @@ class SharedLogicParityTest {
     @Test
     void validatesAndNormalizesTaskInputFromSharedFixture() {
         TaskInputValidator validator = new TaskInputValidator();
+        List<Executable> validations = new ArrayList<>();
 
         for (JsonNode validationCase : FIXTURE.get("taskValidation")) {
-            JsonNode input = validationCase.get("input");
-            String name = validationCase.get("name").textValue();
-            if (!validationCase.get("valid").booleanValue()) {
-                assertThrows(IllegalArgumentException.class, () -> validator.validate(input), name);
-                continue;
-            }
+            validations.add(() -> assertTaskValidationCase(validator, validationCase));
+        }
 
-            CreateTaskInput normalized = validator.validate(input);
-            JsonNode normalizedJson = OBJECT_MAPPER.valueToTree(normalized);
-            for (Map.Entry<String, JsonNode> expected : validationCase.get("expected").properties()) {
-                assertEquals(
-                        expected.getValue(),
-                        normalizedJson.get(expected.getKey()),
-                        name + ": " + expected.getKey());
-            }
+        assertAll(validations);
+    }
 
-            JsonNode unknownField = validationCase.get("unknownField");
-            if (unknownField != null) {
-                assertFalse(normalizedJson.has(unknownField.textValue()), name);
-            }
+    private static void assertTaskValidationCase(TaskInputValidator validator, JsonNode validationCase) {
+        JsonNode input = validationCase.get("input");
+        String name = validationCase.get("name").textValue();
+        if (!validationCase.get("valid").booleanValue()) {
+            assertThrows(IllegalArgumentException.class, () -> validator.validate(input), name);
+            return;
+        }
+
+        CreateTaskInput normalized = validator.validate(input);
+        JsonNode normalizedJson = OBJECT_MAPPER.valueToTree(normalized);
+        for (Map.Entry<String, JsonNode> expected : validationCase.get("expected").properties()) {
+            assertEquals(
+                    expected.getValue(),
+                    normalizedJson.get(expected.getKey()),
+                    name + ": " + expected.getKey());
+        }
+
+        JsonNode unknownField = validationCase.get("unknownField");
+        if (unknownField != null) {
+            assertFalse(normalizedJson.has(unknownField.textValue()), name);
         }
     }
 

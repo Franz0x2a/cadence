@@ -107,6 +107,19 @@
       "expected": "2026-07-07"
     },
     {
+      "name": "weekly uses zero for Sunday",
+      "baseDate": "2026-06-27",
+      "rule": {
+        "mode": "by_schedule",
+        "frequency": "weekly",
+        "interval": 1,
+        "daysOfWeek": [
+          0
+        ]
+      },
+      "expected": "2026-06-28"
+    },
+    {
       "name": "monthly month end",
       "baseDate": "2026-01-31",
       "rule": {
@@ -265,6 +278,32 @@
       "unknownField": "ignored"
     },
     {
+      "name": "accepts minute precision UTC reminders",
+      "input": {
+        "title": "Minute reminder",
+        "reminderAt": "2026-06-23T12:30Z"
+      },
+      "valid": true,
+      "expected": {
+        "title": "Minute reminder",
+        "reminderAt": "2026-06-23T12:30Z",
+        "priority": "none"
+      }
+    },
+    {
+      "name": "accepts fractional second UTC reminders",
+      "input": {
+        "title": "Fractional reminder",
+        "reminderAt": "2026-06-23T12:30:00.123Z"
+      },
+      "valid": true,
+      "expected": {
+        "title": "Fractional reminder",
+        "reminderAt": "2026-06-23T12:30:00.123Z",
+        "priority": "none"
+      }
+    },
+    {
       "name": "rejects an impossible due date",
       "input": {
         "title": "Bad date",
@@ -281,9 +320,39 @@
       "valid": false
     },
     {
+      "name": "rejects hour twenty-four reminder timestamps",
+      "input": {
+        "title": "Next day reminder",
+        "reminderAt": "2026-06-23T24:00:00Z"
+      },
+      "valid": false
+    },
+    {
+      "name": "rejects leap second reminder timestamps",
+      "input": {
+        "title": "Leap second reminder",
+        "reminderAt": "2026-12-31T23:59:60Z"
+      },
+      "valid": false
+    },
+    {
       "name": "rejects a blank trimmed title",
       "input": {
         "title": "   "
+      },
+      "valid": false
+    },
+    {
+      "name": "rejects a title containing only non-breaking space",
+      "input": {
+        "title": "\u00A0"
+      },
+      "valid": false
+    },
+    {
+      "name": "rejects a title containing only byte order mark",
+      "input": {
+        "title": "\uFEFF"
       },
       "valid": false
     },

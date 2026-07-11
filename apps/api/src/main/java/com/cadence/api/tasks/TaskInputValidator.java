@@ -1,8 +1,11 @@
 package com.cadence.api.tasks;
 
 import java.time.DateTimeException;
-import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.cadence.api.common.DateOnly;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -11,6 +14,8 @@ public final class TaskInputValidator {
 
     private static final int TITLE_MAX_LENGTH = 300;
     private static final int NOTES_MAX_LENGTH = 20_000;
+    private static final Pattern UTC_DATETIME_PATTERN = Pattern.compile(
+            "^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2})(?::(\\d{2})(?:\\.(\\d+))?)?Z$");
     private static final Set<String> PRIORITIES = Set.of("none", "low", "medium", "high");
     private static final Set<String> CUSTOM_FIELD_TYPES = Set.of(
             "text",
@@ -24,7 +29,7 @@ public final class TaskInputValidator {
             throw new IllegalArgumentException("Task input must be a JSON object");
         }
 
-        String title = requiredString(input, "title").strip();
+        String title = trimEcmaScriptWhitespace(requiredString(input, "title"));
         if (title.isEmpty() || title.length() > TITLE_MAX_LENGTH) {
             throw new IllegalArgumentException("title must contain 1 to 300 characters");
         }
@@ -93,13 +98,51 @@ public final class TaskInputValidator {
     }
 
     private static void validateUtcReminder(String value) {
-        if (!value.endsWith("Z")) {
-            throw new IllegalArgumentException("reminderAt must be a UTC datetime ending in Z");
+        Matcher match = UTC_DATETIME_PATTERN.matcher(value);
+        if (!match.matches()) {
+            throw new IllegalArgumentException("reminderAt must be a valid UTC datetime ending in Z");
         }
+
         try {
-            Instant.parse(value);
+            LocalDate.of(
+                    Integer.parseInt(match.group(1)),
+                    Integer.parseInt(match.group(2)),
+                    Integer.parseInt(match.group(3)));
+            LocalTime.of(
+                    Integer.parseInt(match.group(4)),
+                    Integer.parseInt(match.group(5)),
+                    match.group(6) == null ? 0 : Integer.parseInt(match.group(6)));
         } catch (DateTimeException error) {
             throw new IllegalArgumentException("reminderAt must be a valid UTC datetime", error);
         }
+    }
+
+    private static String trimEcmaScriptWhitespace(String value) {
+        int start = 0;
+        int end = value.length();
+
+        while (start < end) {
+            int codePoint = value.codePointAt(start);
+            if (!isEcmaScriptWhitespace(codePoint)) {
+                break;
+            }
+            start += Character.charCount(codePoint);
+        }
+
+        while (start < end) {
+            int codePoint = value.codePointBefore(end);
+            if (!isEcmaScriptWhitespace(codePoint)) {
+                break;
+            }
+            end -= Character.charCount(codePoint);
+        }
+
+        return value.substring(start, end);
+    }
+
+    private static boolean isEcmaScriptWhitespace(int codePoint) {
+        return Character.isWhitespace(codePoint)
+                || Character.isSpaceChar(codePoint)
+                || codePoint == 0xFEFF;
     }
 }
