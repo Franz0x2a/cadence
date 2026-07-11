@@ -32,6 +32,7 @@ import io.restassured.http.ContentType;
 import io.restassured.response.Response;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.core.NewCookie;
+import jakarta.ws.rs.ext.RuntimeDelegate;
 
 @QuarkusTest
 class AuthResourceTest {
@@ -299,7 +300,7 @@ class AuthResourceTest {
 
     private static void assertLoginCookie(String setCookie, Instant beforeLogin, String token) {
         assertNotNull(setCookie);
-        NewCookie cookie = NewCookie.valueOf(setCookie);
+        NewCookie cookie = parseCookie(setCookie);
         assertAll(
                 () -> assertEquals(COOKIE_NAME, cookie.getName()),
                 () -> assertEquals(token, cookie.getValue()),
@@ -318,7 +319,7 @@ class AuthResourceTest {
 
     private static void assertClearedCookie(String setCookie) {
         assertNotNull(setCookie);
-        NewCookie cookie = NewCookie.valueOf(setCookie);
+        NewCookie cookie = parseCookie(setCookie);
         assertAll(
                 () -> assertEquals(COOKIE_NAME, cookie.getName()),
                 () -> assertEquals("", cookie.getValue()),
@@ -328,6 +329,12 @@ class AuthResourceTest {
                 () -> assertFalse(cookie.isHttpOnly()),
                 () -> assertFalse(cookie.isSecure()),
                 () -> assertEquals(NewCookie.SameSite.LAX, cookie.getSameSite()));
+    }
+
+    private static NewCookie parseCookie(String value) {
+        return RuntimeDelegate.getInstance()
+                .createHeaderDelegate(NewCookie.class)
+                .fromString(value);
     }
 
     private static String sha256Hex(String value) throws Exception {
