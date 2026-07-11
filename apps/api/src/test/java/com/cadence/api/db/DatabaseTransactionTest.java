@@ -1,6 +1,7 @@
 package com.cadence.api.db;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -18,10 +19,10 @@ import org.junit.jupiter.api.Test;
 class DatabaseTransactionTest {
 
     @Test
-    void preservesPrimaryFailureWhenCleanupAlsoFails() {
+    void skipsAutoCommitResetWhenRollbackFails() {
         IllegalStateException primaryFailure = new IllegalStateException("work failed");
         SQLException rollbackFailure = new SQLException("rollback failed");
-        SQLException resetFailure = new SQLException("reset failed");
+        SQLException resetFailure = new SQLException("reset must not be attempted");
         SQLException abortFailure = new SQLException("abort failed");
         SQLException closeFailure = new SQLException("close failed");
         FakeConnection fake = new FakeConnection(
@@ -34,9 +35,26 @@ class DatabaseTransactionTest {
 
         assertSame(primaryFailure, thrown);
         assertArrayEquals(
-                new Throwable[] { rollbackFailure, resetFailure, abortFailure, closeFailure },
+                new Throwable[] { rollbackFailure, abortFailure, closeFailure },
                 thrown.getSuppressed());
+        assertFalse(fake.resetAttempted);
         assertTrue(fake.aborted);
+        assertTrue(fake.closed);
+    }
+
+    @Test
+    void restoresAutoCommitAfterSuccessfulRollback() {
+        IllegalStateException primaryFailure = new IllegalStateException("work failed");
+        FakeConnection fake = new FakeConnection(null, null, null, null);
+
+        IllegalStateException thrown = assertThrows(IllegalStateException.class,
+                () -> database(fake.connection()).transaction(connection -> {
+                    throw primaryFailure;
+                }));
+
+        assertSame(primaryFailure, thrown);
+        assertTrue(fake.resetAttempted);
+        assertFalse(fake.aborted);
         assertTrue(fake.closed);
     }
 
@@ -88,6 +106,7 @@ class DatabaseTransactionTest {
         private final SQLException abortFailure;
         private final SQLException closeFailure;
         private boolean autoCommit = true;
+        private boolean resetAttempted;
         private boolean aborted;
         private boolean closed;
 
@@ -127,8 +146,11 @@ class DatabaseTransactionTest {
         }
 
         private Object setAutoCommit(boolean requestedAutoCommit) throws SQLException {
-            if (requestedAutoCommit && !autoCommit && resetFailure != null) {
-                throw resetFailure;
+            if (requestedAutoCommit && !autoCommit) {
+                resetAttempted = true;
+                if (resetFailure != null) {
+                    throw resetFailure;
+                }
             }
             autoCommit = requestedAutoCommit;
             return null;

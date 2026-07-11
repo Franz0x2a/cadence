@@ -48,7 +48,7 @@ public class Database {
             }
         }
 
-        if (originalAutoCommitKnown && originalAutoCommit) {
+        if (!discardConnection && originalAutoCommitKnown && originalAutoCommit) {
             try {
                 connection.setAutoCommit(true);
             } catch (Throwable resetFailure) {
