@@ -13,7 +13,6 @@ import java.io.InputStream;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -64,16 +63,26 @@ class SharedLogicParityTest {
     @Test
     void appliesUtcStyleDateArithmetic() {
         for (JsonNode dateCase : FIXTURE.get("dateArithmetic")) {
-            LocalDate base = DateOnly.parse(dateCase.get("baseDate").textValue());
-            LocalDate result = switch (dateCase.get("operation").textValue()) {
-                case "addDays" -> DateOnly.addDays(base, dateCase.get("amount").intValue());
-                case "addMonths" -> DateOnly.addMonths(base, dateCase.get("amount").intValue());
-                case "toMonthEnd" -> DateOnly.toMonthEnd(base);
-                default -> throw new AssertionError("Unsupported fixture date operation");
-            };
+            String name = dateCase.get("operation").textValue() + " " + dateCase.get("baseDate").textValue();
+            if (!dateCase.get("valid").booleanValue()) {
+                assertTrue(dateCase.path("expectError").booleanValue(), name);
+                assertThrows(IllegalArgumentException.class, () -> formatDateArithmetic(dateCase), name);
+                continue;
+            }
 
-            assertEquals(dateCase.get("expected").textValue(), DateOnly.format(result));
+            assertEquals(dateCase.get("expected").textValue(), formatDateArithmetic(dateCase), name);
         }
+    }
+
+    private static String formatDateArithmetic(JsonNode dateCase) {
+        LocalDate base = DateOnly.parse(dateCase.get("baseDate").textValue());
+        LocalDate result = switch (dateCase.get("operation").textValue()) {
+            case "addDays" -> DateOnly.addDays(base, dateCase.get("amount").intValue());
+            case "addMonths" -> DateOnly.addMonths(base, dateCase.get("amount").intValue());
+            case "toMonthEnd" -> DateOnly.toMonthEnd(base);
+            default -> throw new AssertionError("Unsupported fixture date operation");
+        };
+        return DateOnly.format(result);
     }
 
     @Test
@@ -126,12 +135,7 @@ class SharedLogicParityTest {
 
         CreateTaskInput normalized = validator.validate(input);
         JsonNode normalizedJson = OBJECT_MAPPER.valueToTree(normalized);
-        for (Map.Entry<String, JsonNode> expected : validationCase.get("expected").properties()) {
-            assertEquals(
-                    expected.getValue(),
-                    normalizedJson.get(expected.getKey()),
-                    name + ": " + expected.getKey());
-        }
+        assertEquals(validationCase.get("expected"), normalizedJson, name);
 
         JsonNode unknownField = validationCase.get("unknownField");
         if (unknownField != null) {

@@ -36,24 +36,35 @@
       "operation": "addDays",
       "baseDate": "2026-02-28",
       "amount": 1,
+      "valid": true,
       "expected": "2026-03-01"
     },
     {
       "operation": "addMonths",
       "baseDate": "2026-01-31",
       "amount": 1,
+      "valid": true,
       "expected": "2026-02-28"
     },
     {
       "operation": "addMonths",
       "baseDate": "2024-01-31",
       "amount": 1,
+      "valid": true,
       "expected": "2024-02-29"
     },
     {
       "operation": "toMonthEnd",
       "baseDate": "2026-02-10",
+      "valid": true,
       "expected": "2026-02-28"
+    },
+    {
+      "operation": "addDays",
+      "baseDate": "9999-12-31",
+      "amount": 1,
+      "valid": false,
+      "expectError": true
     }
   ],
   "repeat": [
@@ -239,6 +250,7 @@
     {
       "name": "trims title defaults priority and drops unknown fields",
       "input": {
+        "sectionId": null,
         "title": "  Pay bill  ",
         "dueDate": null,
         "reminderAt": null,
@@ -246,7 +258,10 @@
       },
       "valid": true,
       "expected": {
+        "listId": null,
+        "sectionId": null,
         "title": "Pay bill",
+        "notes": null,
         "dueDate": null,
         "reminderAt": null,
         "priority": "none"
@@ -285,7 +300,11 @@
       },
       "valid": true,
       "expected": {
+        "listId": null,
+        "sectionId": null,
         "title": "Minute reminder",
+        "notes": null,
+        "dueDate": null,
         "reminderAt": "2026-06-23T12:30Z",
         "priority": "none"
       }
@@ -298,7 +317,11 @@
       },
       "valid": true,
       "expected": {
+        "listId": null,
+        "sectionId": null,
         "title": "Fractional reminder",
+        "notes": null,
+        "dueDate": null,
         "reminderAt": "2026-06-23T12:30:00.123Z",
         "priority": "none"
       }
@@ -363,7 +386,12 @@
       },
       "valid": true,
       "expected": {
+        "listId": null,
+        "sectionId": null,
         "title": "\u001C",
+        "notes": null,
+        "dueDate": null,
+        "reminderAt": null,
         "priority": "none"
       }
     },

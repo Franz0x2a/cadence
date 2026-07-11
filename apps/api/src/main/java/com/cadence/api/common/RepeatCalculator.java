@@ -20,26 +20,22 @@ public final class RepeatCalculator {
         int interval = Math.max(1, rule.interval());
         LocalDate base = DateOnly.parse(baseDate);
 
-        if ("daily".equals(rule.frequency())) {
-            return DateOnly.format(DateOnly.addDays(base, interval));
-        }
-
-        if ("weekly".equals(rule.frequency())) {
-            return DateOnly.format(nextWeeklyDate(base, rule.daysOfWeek(), interval));
-        }
-
-        if ("monthly".equals(rule.frequency())) {
-            LocalDate next = DateOnly.addMonths(base, interval);
-            if (Boolean.TRUE.equals(rule.isMonthEnd())) {
-                return DateOnly.format(DateOnly.toMonthEnd(next));
+        return switch (rule.frequency()) {
+            case "daily" -> DateOnly.format(DateOnly.addDays(base, interval));
+            case "weekly" -> DateOnly.format(nextWeeklyDate(base, rule.daysOfWeek(), interval));
+            case "monthly" -> {
+                LocalDate next = DateOnly.addMonths(base, interval);
+                if (Boolean.TRUE.equals(rule.isMonthEnd())) {
+                    yield DateOnly.format(DateOnly.toMonthEnd(next));
+                }
+                if (rule.dayOfMonth() != null && rule.dayOfMonth() != 0) {
+                    next = next.withDayOfMonth(Math.min(rule.dayOfMonth(), next.lengthOfMonth()));
+                }
+                yield DateOnly.format(next);
             }
-            if (rule.dayOfMonth() != null && rule.dayOfMonth() != 0) {
-                next = next.withDayOfMonth(Math.min(rule.dayOfMonth(), next.lengthOfMonth()));
-            }
-            return DateOnly.format(next);
-        }
-
-        return DateOnly.format(DateOnly.addMonths(base, interval * 12));
+            case "yearly" -> DateOnly.format(DateOnly.addMonths(base, Math.multiplyExact(interval, 12)));
+            default -> throw new IllegalStateException("Unsupported repeat frequency: " + rule.frequency());
+        };
     }
 
     public RepeatRule validateRule(JsonNode input) {
@@ -152,6 +148,22 @@ public final class RepeatCalculator {
             Boolean isMonthEnd) {
 
         public RepeatRule {
+            if (mode == null || !MODES.contains(mode)) {
+                throw new IllegalArgumentException("Invalid repeat rule field: mode");
+            }
+            if (frequency == null || !FREQUENCIES.contains(frequency)) {
+                throw new IllegalArgumentException("Invalid repeat rule field: frequency");
+            }
+            if (daysOfWeek != null) {
+                for (Integer day : daysOfWeek) {
+                    if (day == null || day < 0 || day > 6) {
+                        throw new IllegalArgumentException("Invalid repeat rule field: daysOfWeek");
+                    }
+                }
+            }
+            if (dayOfMonth != null && (dayOfMonth < 1 || dayOfMonth > 31)) {
+                throw new IllegalArgumentException("Invalid repeat rule field: dayOfMonth");
+            }
             daysOfWeek = daysOfWeek == null ? null : List.copyOf(daysOfWeek);
         }
     }

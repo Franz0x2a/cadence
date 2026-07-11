@@ -24,7 +24,9 @@ interface DateArithmeticCase {
   operation: "addDays" | "addMonths" | "toMonthEnd";
   baseDate: string;
   amount?: number;
-  expected: string;
+  valid: boolean;
+  expectError?: boolean;
+  expected?: string;
 }
 
 interface RepeatCase {
@@ -83,16 +85,26 @@ describe("shared logic parity fixture", () => {
   });
 
   it.each(fixture.dateArithmetic)(
-    "$operation maps $baseDate to $expected",
-    ({ operation, baseDate, amount, expected }) => {
+    "$operation handles $baseDate within the date-only output domain",
+    ({ operation, baseDate, amount, valid, expectError, expected }) => {
       const base = parseDateOnly(baseDate);
-      const result = operation === "addDays"
-        ? addDays(base, amount ?? 0)
-        : operation === "addMonths"
-          ? addMonths(base, amount ?? 0)
-          : toMonthEnd(base);
+      const formatResult = () => {
+        const result = operation === "addDays"
+          ? addDays(base, amount ?? 0)
+          : operation === "addMonths"
+            ? addMonths(base, amount ?? 0)
+            : toMonthEnd(base);
 
-      expect(formatDateOnly(result)).toBe(expected);
+        return formatDateOnly(result);
+      };
+
+      if (!valid) {
+        expect(expectError).toBe(true);
+        expect(formatResult).toThrow();
+        return;
+      }
+
+      expect(formatResult()).toBe(expected);
     }
   );
 
@@ -109,12 +121,19 @@ describe("shared logic parity fixture", () => {
     expect(result.success).toBe(testCase.valid);
 
     if (result.success && testCase.expected) {
-      for (const [field, expected] of Object.entries(testCase.expected)) {
-        expect(result.data).toHaveProperty(field, expected);
-      }
       if (testCase.unknownField) {
         expect(result.data).not.toHaveProperty(testCase.unknownField);
       }
+      const canonical = {
+        listId: result.data.listId ?? null,
+        sectionId: result.data.sectionId ?? null,
+        title: result.data.title,
+        notes: result.data.notes ?? null,
+        dueDate: result.data.dueDate ?? null,
+        reminderAt: result.data.reminderAt ?? null,
+        priority: result.data.priority
+      };
+      expect(canonical).toEqual(testCase.expected);
     }
   });
 
