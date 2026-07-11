@@ -2,7 +2,7 @@ package com.cadence.api.db;
 
 import java.sql.SQLException;
 
-final class TestDatabaseCleaner {
+public final class TestDatabaseCleaner {
 
     private static final String[] TABLES = {
             "task_tags",
@@ -24,7 +24,7 @@ final class TestDatabaseCleaner {
     private TestDatabaseCleaner() {
     }
 
-    static void clean(Database database) throws SQLException {
+    public static void clean(Database database) throws SQLException {
         database.transaction(connection -> {
             try (var statement = connection.createStatement()) {
                 for (String table : TABLES) {
