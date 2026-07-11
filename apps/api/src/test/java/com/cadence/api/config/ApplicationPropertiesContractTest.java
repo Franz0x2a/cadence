@@ -25,7 +25,9 @@ class ApplicationPropertiesContractTest {
                     () -> assertTrue(properties.contains(
                             "cadence.app.timezone=${CADENCE_APP_TIMEZONE:Asia/Shanghai}")),
                     () -> assertTrue(properties.contains(
-                            "cadence.cookie.name=${CADENCE_COOKIE_NAME:cadence_session}")));
+                            "cadence.cookie.name=${CADENCE_COOKIE_NAME:cadence_session}")),
+                    () -> assertTrue(properties.contains(
+                            "%test.cadence.db.path=target/cadence-test-${quarkus.uuid}.db")));
         }
     }
 }

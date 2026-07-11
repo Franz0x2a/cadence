@@ -14,6 +14,7 @@ import java.util.Optional;
 
 import javax.sql.DataSource;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -37,12 +38,12 @@ class SqliteDriverContractTest {
 
     @BeforeEach
     void resetFixture() throws SQLException {
-        database.transaction(connection -> {
-            connection.createStatement().executeUpdate("DELETE FROM reminder_deliveries");
-            connection.createStatement().executeUpdate("DELETE FROM tasks");
-            connection.createStatement().executeUpdate("DELETE FROM users");
-            return null;
-        });
+        TestDatabaseCleaner.clean(database);
+    }
+
+    @AfterEach
+    void cleanFixture() throws SQLException {
+        TestDatabaseCleaner.clean(database);
     }
 
     @Test

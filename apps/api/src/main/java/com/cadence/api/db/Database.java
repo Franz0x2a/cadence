@@ -24,30 +24,90 @@ public class Database {
 
     public <T> T transaction(SqlWork<T> work) throws SQLException {
         Objects.requireNonNull(work, "work");
-        try (Connection connection = dataSource.getConnection()) {
-            boolean originalAutoCommit = connection.getAutoCommit();
+        Connection connection = dataSource.getConnection();
+        T result = null;
+        Throwable primaryFailure = null;
+        boolean originalAutoCommit = true;
+        boolean originalAutoCommitKnown = false;
+        boolean transactionStarted = false;
+        boolean discardConnection = false;
+
+        try {
+            originalAutoCommit = connection.getAutoCommit();
+            originalAutoCommitKnown = true;
             connection.setAutoCommit(false);
-            try {
-                T result = work.apply(connection);
-                connection.commit();
-                return result;
-            } catch (SQLException | RuntimeException | Error failure) {
-                rollback(connection, failure);
-                throw failure;
-            } finally {
-                if (connection.getAutoCommit() != originalAutoCommit) {
-                    connection.setAutoCommit(originalAutoCommit);
-                }
+            transactionStarted = true;
+            result = work.apply(connection);
+            connection.commit();
+        } catch (SQLException | RuntimeException | Error failure) {
+            primaryFailure = failure;
+            if (transactionStarted) {
+                discardConnection = rollbackFailed(connection, primaryFailure);
+            } else {
+                discardConnection = true;
             }
+        }
+
+        if (originalAutoCommitKnown && originalAutoCommit) {
+            try {
+                connection.setAutoCommit(true);
+            } catch (Throwable resetFailure) {
+                primaryFailure = recordFailure(primaryFailure, resetFailure);
+                discardConnection = true;
+            }
+        }
+
+        if (discardConnection) {
+            try {
+                connection.abort(Runnable::run);
+            } catch (Throwable abortFailure) {
+                primaryFailure = recordFailure(primaryFailure, abortFailure);
+            }
+        }
+
+        try {
+            connection.close();
+        } catch (Throwable closeFailure) {
+            primaryFailure = recordFailure(primaryFailure, closeFailure);
+        }
+
+        if (primaryFailure != null) {
+            rethrow(primaryFailure);
+        }
+        return result;
+    }
+
+    private static boolean rollbackFailed(Connection connection, Throwable primaryFailure) {
+        try {
+            connection.rollback();
+            return false;
+        } catch (Throwable rollbackFailure) {
+            recordFailure(primaryFailure, rollbackFailure);
+            return true;
         }
     }
 
-    private static void rollback(Connection connection, Throwable failure) {
-        try {
-            connection.rollback();
-        } catch (SQLException rollbackFailure) {
-            failure.addSuppressed(rollbackFailure);
+    private static Throwable recordFailure(Throwable primaryFailure, Throwable cleanupFailure) {
+        if (primaryFailure == null) {
+            return cleanupFailure;
         }
+        if (primaryFailure != cleanupFailure) {
+            primaryFailure.addSuppressed(cleanupFailure);
+        }
+        return primaryFailure;
+    }
+
+    private static void rethrow(Throwable failure) throws SQLException {
+        if (failure instanceof SQLException sqlException) {
+            throw sqlException;
+        }
+        if (failure instanceof RuntimeException runtimeException) {
+            throw runtimeException;
+        }
+        if (failure instanceof Error error) {
+            throw error;
+        }
+        throw new SQLException("Unexpected transaction failure", failure);
     }
 
     @FunctionalInterface
