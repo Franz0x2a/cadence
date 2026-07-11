@@ -55,7 +55,7 @@ apps/
   web/       React + Vite frontend
   api/       Quarkus backend
 packages/
-  shared/    TypeScript helpers still used by the frontend
+  shared/    TypeScript helpers still used by the frontend (dates, ids, schemas, repeat rules)
 ```
 
 `apps/api` changes from a TypeScript Worker package to a Maven Quarkus project:
@@ -83,6 +83,8 @@ apps/api/
 ```
 
 The current TypeScript API implementation under `apps/api/src` is replaced by Java source. Existing TypeScript frontend files remain in `apps/web`.
+
+`packages/shared` stays as the frontend's TypeScript helpers. The backend imports it uses today (`createId`, date-only helpers, `createTaskSchema`/`customFieldTypeSchema` validation, `computeNextDueDate` repeat rules) are re-implemented in Java inside the Quarkus app rather than shared across the language boundary. See section 12 for the required alignment tests.
 
 ## 4. Backend Stack
 
@@ -134,6 +136,7 @@ SQLite runtime assumptions:
 - The database file lives at `/data/cadence.db` by default.
 - The datasource pool is intentionally small to reduce memory and avoid unnecessary SQLite write contention.
 - WAL and busy timeout settings are applied during startup or migration if they are supported by the selected JDBC driver.
+- Foreign keys are enforced by D1 today; plain SQLite disables them by default, so `PRAGMA foreign_keys = ON` must be enabled per pooled connection at datasource init (every table declares `ON DELETE no action`).
 
 ## 6. API Compatibility
 
@@ -150,8 +153,7 @@ The Java backend must preserve these existing API groups:
 - `/api/tasks`
 - `/api/cadences`
 - `/api/calendar`
-- `GET /api/export`
-- `POST /api/import`
+- `GET /api/export` and `POST /api/import`, both mounted on `/api` today (single Java resource is fine).
 
 Compatibility rules:
 
@@ -171,13 +173,14 @@ Runtime configuration uses environment variables mapped into Quarkus config:
 - `CADENCE_DB_PATH`, default `/data/cadence.db`
 - `CADENCE_APP_TIMEZONE`, default `Asia/Shanghai`
 - `CADENCE_COOKIE_NAME`, default `cadence_session`
-- `CADENCE_SESSION_SECRET`
 - `CADENCE_ADMIN_EMAIL`
 - `CADENCE_ADMIN_PASSWORD`
 - `CADENCE_ADMIN_RESET`, default `false`
 - `CADENCE_TELEGRAM_BOT_TOKEN`
 - `CADENCE_TELEGRAM_CHAT_ID`
 - `CADENCE_REMINDER_ENABLED`, default `true`
+
+Note: the existing `CADENCE_SESSION_SECRET` binding is dead in the current implementation — sessions are validated purely by an SHA-256 hash of a random UUID looked up in the `sessions` table; the cookie is not signed. It is intentionally dropped from the new config to avoid advertising a control that does nothing. If cookie signing is wanted later, add it as a deliberate change with its own migration.
 
 Password compatibility:
 
@@ -208,6 +211,8 @@ Behavior:
 - Record sent and failed attempts in `reminder_deliveries`.
 - If Telegram config is missing, the scheduler should not crash the app.
 
+Only Telegram is wired today; the notifier interface may be retained for future channels but version 1 ships Telegram only.
+
 Only one container instance is supported for scheduler execution in version 1. Multi-instance locking is out of scope because SQLite is the target datastore.
 
 ## 9. Frontend Packaging
@@ -227,7 +232,7 @@ Local development:
 
 - Quarkus runs on `http://localhost:8080`.
 - Vite runs on `http://localhost:5173`.
-- Vite proxies `/api/*` to the Quarkus dev server, or `VITE_API_BASE_URL` is supported for split local testing.
+- The current `apps/web/vite.config.ts` has no `server.proxy`. Production works because the app and API share an origin, but in local dev the frontend's relative `/api/*` calls hit the Vite port (5173) and miss the backend. A `server.proxy` entry forwarding `/api` to `http://localhost:8080` must be added during this migration. `VITE_API_BASE_URL` may be supported additionally for split local testing, but the proxy is the default path that keeps frontend source unchanged.
 
 SPA fallback:
 
@@ -246,7 +251,6 @@ docker run --name cadence -p 8080:8080 -v cadence-data:/data --env-file .env cad
 Expected `.env` keys:
 
 ```text
-CADENCE_SESSION_SECRET=replace-with-long-random-value
 CADENCE_ADMIN_EMAIL=admin@example.com
 CADENCE_ADMIN_PASSWORD=replace-before-first-run
 CADENCE_TELEGRAM_BOT_TOKEN=
@@ -259,7 +263,20 @@ Dockerfile shape:
 - Stage 2: build `apps/api` with Maven and include the frontend dist.
 - Stage 3: run the Quarkus JVM app on a small JRE runtime image.
 
+All three stages use BuildKit cache mounts to keep iterative rebuilds fast:
+
+- `/root/.local/share/pnpm/store` and `node_modules` caches for stages 1 and 2 via `--mount=type=cache,target=...` so `pnpm install` only refetches changed packages.
+- `/root/.m2/repository` cache for the Maven stage to avoid re-resolving dependencies on every build; this must be a BuildKit cache mount, **not** a committed image layer.
+
 The container exposes port `8080` and stores mutable data only under `/data`.
+
+SQLite backup:
+
+- Because version 1 runs against a single SQLite file on a Docker volume, an application-managed online backup is preferable to a raw file copy, which can capture a half-written WAL.
+- Build the runtime image with the `sqlite3` CLI available, or document a sidecar workflow using `sqlite3` from the same image to run `VACUUM INTO` / `.backup`.
+- Recommended one-shot: `docker run --rm -v cadence-data:/data -v "$PWD/backups:/backup" cadence:quarkus sh -c "sqlite3 /data/cadence.db '.backup /backup/cadence-$(date +%F).db'"`.
+- Recommended recurring: a host cron / `docker run` on a schedule running the same `.backup`, retaining a bounded number of recent snapshots.
+- The backup mechanism does not need to live inside the Quarkus app for version 1; documenting the sidecar flow is sufficient.
 
 ## 11. Documentation Changes
 
@@ -269,12 +286,15 @@ Replace Cloudflare deployment docs with Docker deployment docs:
 - Update `README.md` to describe Quarkus, SQLite, and Docker.
 - Keep any Cloudflare document only as archived history if useful, not as the active deploy path.
 - Remove or stop advertising `wrangler` scripts.
+- `docs/deployment/docker.md` should include the SQLite backup section from §10: a copyable one-shot `docker run ... sqlite3 ... '.backup ...'` command and a recommended recurring-cron variant with bounded retention, so backup is documented as part of the deploy path rather than discovered later.
 
 ## 12. Migration Scope
 
 In scope:
 
 - Replace Worker backend with Quarkus backend.
+- Port the logic currently imported from `packages/shared` (`createId` prefixed-UUID generation, date-only parsing/formatting/offset, `createTaskSchema`/`customFieldTypeSchema` validation rules, and `computeNextDueDate` repeat scheduling) into Java. Add parity tests that run the TypeScript and Java implementations against identical inputs and assert matching outputs, so a future divergence is caught.
+- Add a `server.proxy` entry to `apps/web/vite.config.ts` so local dev `/api/*` calls reach Quarkus.
 - Preserve API behavior used by the frontend.
 - Preserve current SQLite-compatible schema.
 - Package frontend static assets into the backend jar.
@@ -317,11 +337,23 @@ Minimum verification before completion:
 
 Risk: password hash compatibility is implemented incorrectly during the Java rewrite.
 
-Mitigation: add Java unit tests with known PBKDF2-SHA256 vectors and compatibility tests for the existing `pbkdf2$210000$...` format before wiring login.
+Mitigation: add Java unit tests with known PBKDF2-SHA256 vectors and compatibility tests for the existing `pbkdf2$210000$...` format before wiring login. Treat this as a blocking task: the current admin password hash must verify under Java before any login route is turned on, else the first admin login breaks post-migration.
 
 Risk: SQLite write locks under concurrent requests.
 
 Mitigation: keep a small datasource pool, use short transactions, enable busy timeout, and support only one running app instance for version 1.
+
+Risk: the reminder service relies on `INSERT ... ON CONFLICT(task_id, reminder_at, channel) DO UPDATE SET ... WHERE <lease/status predicates> RETURNING id` to atomically claim one delivery per 5-minute run. Older SQLite JDBC drivers or native builds may not return results from a `RETURNING` clause over JDBC.
+
+Mitigation: verify this exact upsert-with-lease against the chosen Quarkiverse SQLite driver in an integration test before porting the reminder service. If `RETURNING` is unavailable, fall back to a two-step `INSERT OR IGNORE` then `SELECT id` of the affected row, or an explicit `SELECT`-then-`INSERT` inside a short transaction guarded by the unique index.
+
+Risk: D1 enforces foreign keys; plain SQLite does not unless explicitly enabled, and every table declares `ON DELETE no action`. Without enforcement, orphaned child rows can accumulate silently after deletes.
+
+Mitigation: enable `PRAGMA foreign_keys = ON` per connection during datasource init (before any app query), and confirm the Quarkus/Agroal datasource applies it consistently across pooled connections, not only on the first connection.
+
+Risk: shared-logic drift between the retained TypeScript `packages/shared` and the Java port.
+
+Mitigation: the parity tests added under section 12 run both implementations over identical inputs and must be part of CI for the Java side; the repeat-rule and date-only helpers are the highest-value cases to cover.
 
 Risk: frontend route refresh returns 404 after packaging into Quarkus.
 
@@ -344,7 +376,8 @@ The migration is done when:
 - SQLite data persists across container restarts through a Docker volume.
 - Existing frontend workflows work against the Quarkus backend without route changes.
 - Existing `/api/*` contracts are preserved for implemented MVP functionality.
-- Reminder scanning runs inside Quarkus.
+- Reminder scanning runs inside Quarkus, with the `(task_id, reminder_at, channel)` one-delivery and lease semantics matching the original D1 behavior under the target SQLite driver.
+- The Java port of the shared date/id/repeat-rule/validation helpers passes its parity tests against the TypeScript implementation.
 - Deployment documentation contains a copyable Docker build/run flow.
 - No secrets are committed.
 
