@@ -1,0 +1,317 @@
+{
+  "id": {
+    "prefix": "task",
+    "uuid": "01234567-89ab-cdef-0123-456789abcdef",
+    "expected": "task_0123456789abcdef0123456789abcdef",
+    "pattern": "^task_[0-9a-f]{32}$"
+  },
+  "dateOnly": [
+    {
+      "value": "2026-02-28",
+      "valid": true
+    },
+    {
+      "value": "0100-01-01",
+      "valid": true
+    },
+    {
+      "value": "9999-12-31",
+      "valid": true
+    },
+    {
+      "value": "2026-02-31",
+      "valid": false
+    },
+    {
+      "value": "0099-12-31",
+      "valid": false
+    },
+    {
+      "value": "2026-2-28",
+      "valid": false
+    }
+  ],
+  "dateArithmetic": [
+    {
+      "operation": "addDays",
+      "baseDate": "2026-02-28",
+      "amount": 1,
+      "expected": "2026-03-01"
+    },
+    {
+      "operation": "addMonths",
+      "baseDate": "2026-01-31",
+      "amount": 1,
+      "expected": "2026-02-28"
+    },
+    {
+      "operation": "addMonths",
+      "baseDate": "2024-01-31",
+      "amount": 1,
+      "expected": "2024-02-29"
+    },
+    {
+      "operation": "toMonthEnd",
+      "baseDate": "2026-02-10",
+      "expected": "2026-02-28"
+    }
+  ],
+  "repeat": [
+    {
+      "name": "daily interval three",
+      "baseDate": "2026-06-23",
+      "rule": {
+        "mode": "after_completion",
+        "frequency": "daily",
+        "interval": 3
+      },
+      "expected": "2026-06-26"
+    },
+    {
+      "name": "weekly selected weekdays",
+      "baseDate": "2026-06-23",
+      "rule": {
+        "mode": "by_schedule",
+        "frequency": "weekly",
+        "interval": 1,
+        "daysOfWeek": [
+          1,
+          5
+        ]
+      },
+      "expected": "2026-06-26"
+    },
+    {
+      "name": "weekly weekdays are sorted and deduplicated",
+      "baseDate": "2026-06-23",
+      "rule": {
+        "mode": "by_schedule",
+        "frequency": "weekly",
+        "interval": 1,
+        "daysOfWeek": [
+          5,
+          1,
+          5
+        ]
+      },
+      "expected": "2026-06-26"
+    },
+    {
+      "name": "weekly defaults to base weekday",
+      "baseDate": "2026-06-23",
+      "rule": {
+        "mode": "by_schedule",
+        "frequency": "weekly",
+        "interval": 2
+      },
+      "expected": "2026-07-07"
+    },
+    {
+      "name": "monthly month end",
+      "baseDate": "2026-01-31",
+      "rule": {
+        "mode": "by_schedule",
+        "frequency": "monthly",
+        "interval": 1,
+        "isMonthEnd": true
+      },
+      "expected": "2026-02-28"
+    },
+    {
+      "name": "monthly add clamps the original day",
+      "baseDate": "2026-01-31",
+      "rule": {
+        "mode": "by_schedule",
+        "frequency": "monthly",
+        "interval": 1
+      },
+      "expected": "2026-02-28"
+    },
+    {
+      "name": "monthly requested day clamps to target month",
+      "baseDate": "2026-01-10",
+      "rule": {
+        "mode": "by_schedule",
+        "frequency": "monthly",
+        "interval": 1,
+        "dayOfMonth": 31
+      },
+      "expected": "2026-02-28"
+    },
+    {
+      "name": "monthly month end takes priority over requested day",
+      "baseDate": "2026-01-10",
+      "rule": {
+        "mode": "by_schedule",
+        "frequency": "monthly",
+        "interval": 1,
+        "dayOfMonth": 15,
+        "isMonthEnd": true
+      },
+      "expected": "2026-02-28"
+    },
+    {
+      "name": "yearly leap day clamps",
+      "baseDate": "2024-02-29",
+      "rule": {
+        "mode": "by_schedule",
+        "frequency": "yearly",
+        "interval": 1
+      },
+      "expected": "2025-02-28"
+    },
+    {
+      "name": "direct calculator clamps zero interval to one",
+      "baseDate": "2026-06-23",
+      "rule": {
+        "mode": "after_completion",
+        "frequency": "daily",
+        "interval": 0
+      },
+      "expected": "2026-06-24"
+    }
+  ],
+  "repeatValidation": [
+    {
+      "name": "accepts the minimum interval",
+      "rule": {
+        "mode": "by_schedule",
+        "frequency": "daily",
+        "interval": 1
+      },
+      "valid": true
+    },
+    {
+      "name": "rejects zero interval at the schema boundary",
+      "rule": {
+        "mode": "by_schedule",
+        "frequency": "daily",
+        "interval": 0
+      },
+      "valid": false
+    },
+    {
+      "name": "rejects intervals above the schema maximum",
+      "rule": {
+        "mode": "by_schedule",
+        "frequency": "daily",
+        "interval": 366
+      },
+      "valid": false
+    },
+    {
+      "name": "rejects invalid JavaScript weekdays",
+      "rule": {
+        "mode": "by_schedule",
+        "frequency": "weekly",
+        "interval": 1,
+        "daysOfWeek": [
+          7
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "rejects invalid month days",
+      "rule": {
+        "mode": "by_schedule",
+        "frequency": "monthly",
+        "interval": 1,
+        "dayOfMonth": 0
+      },
+      "valid": false
+    }
+  ],
+  "taskValidation": [
+    {
+      "name": "trims title defaults priority and drops unknown fields",
+      "input": {
+        "title": "  Pay bill  ",
+        "dueDate": null,
+        "reminderAt": null,
+        "extra": "ignored"
+      },
+      "valid": true,
+      "expected": {
+        "title": "Pay bill",
+        "dueDate": null,
+        "reminderAt": null,
+        "priority": "none"
+      },
+      "unknownField": "extra"
+    },
+    {
+      "name": "accepts nullable identifiers valid due date and Z reminder",
+      "input": {
+        "listId": null,
+        "sectionId": "section-1",
+        "title": "Scheduled task",
+        "notes": "Remember this",
+        "dueDate": "2026-02-28",
+        "reminderAt": "2026-06-23T12:30:00Z",
+        "priority": "high",
+        "ignored": 42
+      },
+      "valid": true,
+      "expected": {
+        "listId": null,
+        "sectionId": "section-1",
+        "title": "Scheduled task",
+        "notes": "Remember this",
+        "dueDate": "2026-02-28",
+        "reminderAt": "2026-06-23T12:30:00Z",
+        "priority": "high"
+      },
+      "unknownField": "ignored"
+    },
+    {
+      "name": "rejects an impossible due date",
+      "input": {
+        "title": "Bad date",
+        "dueDate": "2026-02-31"
+      },
+      "valid": false
+    },
+    {
+      "name": "rejects offset reminder timestamps",
+      "input": {
+        "title": "Offset reminder",
+        "reminderAt": "2026-06-23T20:30:00+08:00"
+      },
+      "valid": false
+    },
+    {
+      "name": "rejects a blank trimmed title",
+      "input": {
+        "title": "   "
+      },
+      "valid": false
+    },
+    {
+      "name": "rejects unsupported priorities",
+      "input": {
+        "title": "Bad priority",
+        "priority": "urgent"
+      },
+      "valid": false
+    }
+  ],
+  "taskLimits": {
+    "titleMax": 300,
+    "notesMax": 20000
+  },
+  "customFieldTypes": {
+    "valid": [
+      "text",
+      "date",
+      "single_select",
+      "number",
+      "boolean"
+    ],
+    "invalid": [
+      "multi_select",
+      "currency",
+      ""
+    ]
+  }
+}
