@@ -357,6 +357,17 @@
       "valid": false
     },
     {
+      "name": "preserves a title containing only information separator four",
+      "input": {
+        "title": "\u001C"
+      },
+      "valid": true,
+      "expected": {
+        "title": "\u001C",
+        "priority": "none"
+      }
+    },
+    {
       "name": "rejects unsupported priorities",
       "input": {
         "title": "Bad priority",
