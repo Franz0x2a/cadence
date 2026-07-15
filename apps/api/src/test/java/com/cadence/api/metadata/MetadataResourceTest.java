@@ -398,6 +398,22 @@ class MetadataResourceTest {
         assertFalse(tagExists("tag_owned"));
     }
 
+    @Test
+    void tagDeleteMapsForeignKeyRaceToInUse() throws Exception {
+        insertTag("tag_race", USER_ID, "Race", null);
+        insertTask("task_1", USER_ID);
+        createTagDeleteReferenceTrigger();
+
+        try {
+            authenticated(USER_TOKEN).when().delete("/api/tags/tag_race").then()
+                    .statusCode(409)
+                    .body("error", equalTo("Tag is in use"));
+            assertTrue(tagExists("tag_race"));
+        } finally {
+            dropTagDeleteReferenceTrigger();
+        }
+    }
+
     private static io.restassured.specification.RequestSpecification authenticated(String token) {
         return given().cookie(COOKIE_NAME, token);
     }
@@ -523,6 +539,31 @@ class MetadataResourceTest {
                 statement.setString(1, taskId);
                 statement.setString(2, tagId);
                 statement.executeUpdate();
+            }
+            return null;
+        });
+    }
+
+    private void createTagDeleteReferenceTrigger() throws Exception {
+        database.transaction(connection -> {
+            try (var statement = connection.createStatement()) {
+                statement.executeUpdate("""
+                        create trigger tag_delete_reference_before_delete
+                        before delete on tags
+                        when old.id = 'tag_race'
+                        begin
+                            insert into task_tags (task_id, tag_id) values ('task_1', old.id);
+                        end
+                        """);
+            }
+            return null;
+        });
+    }
+
+    private void dropTagDeleteReferenceTrigger() throws Exception {
+        database.transaction(connection -> {
+            try (var statement = connection.createStatement()) {
+                statement.executeUpdate("drop trigger if exists tag_delete_reference_before_delete");
             }
             return null;
         });

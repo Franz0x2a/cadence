@@ -1,10 +1,12 @@
 package com.cadence.api.metadata;
 
-import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+
+import org.sqlite.SQLiteErrorCode;
+import org.sqlite.SQLiteException;
 
 import com.cadence.api.db.Database;
 
@@ -79,42 +81,20 @@ public class TagRepository {
     public DeleteResult delete(String userId, String tagId) {
         try {
             return database.transaction(connection -> {
-                if (!ownedExists(connection, userId, tagId)) {
-                    return DeleteResult.NOT_FOUND;
-                }
-                if (hasReferences(connection, tagId)) {
-                    return DeleteResult.IN_USE;
-                }
                 try (var statement = connection.prepareStatement(
                         "delete from tags where id = ? and user_id = ?")) {
                     statement.setString(1, tagId);
                     statement.setString(2, userId);
                     return statement.executeUpdate() == 1 ? DeleteResult.DELETED : DeleteResult.NOT_FOUND;
+                } catch (SQLiteException error) {
+                    if (error.getResultCode() == SQLiteErrorCode.SQLITE_CONSTRAINT_FOREIGNKEY) {
+                        return DeleteResult.IN_USE;
+                    }
+                    throw error;
                 }
             });
         } catch (SQLException error) {
             throw failure("delete tag", error);
-        }
-    }
-
-    private static boolean ownedExists(Connection connection, String userId, String tagId) throws SQLException {
-        try (var statement = connection.prepareStatement(
-                "select 1 from tags where id = ? and user_id = ? limit 1")) {
-            statement.setString(1, tagId);
-            statement.setString(2, userId);
-            try (var rows = statement.executeQuery()) {
-                return rows.next();
-            }
-        }
-    }
-
-    private static boolean hasReferences(Connection connection, String tagId) throws SQLException {
-        try (var statement = connection.prepareStatement(
-                "select 1 from task_tags where tag_id = ? limit 1")) {
-            statement.setString(1, tagId);
-            try (var rows = statement.executeQuery()) {
-                return rows.next();
-            }
         }
     }
 
