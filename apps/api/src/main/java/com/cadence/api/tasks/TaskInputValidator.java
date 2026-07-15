@@ -8,6 +8,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.cadence.api.common.DateOnly;
+import com.cadence.api.common.EcmaScriptStrings;
 import com.fasterxml.jackson.databind.JsonNode;
 
 public final class TaskInputValidator {
@@ -29,7 +30,7 @@ public final class TaskInputValidator {
             throw new IllegalArgumentException("Task input must be a JSON object");
         }
 
-        String title = trimEcmaScriptWhitespace(requiredString(input, "title"));
+        String title = EcmaScriptStrings.trim(requiredString(input, "title"));
         if (title.isEmpty() || title.length() > TITLE_MAX_LENGTH) {
             throw new IllegalArgumentException("title must contain 1 to 300 characters");
         }
@@ -117,40 +118,4 @@ public final class TaskInputValidator {
         }
     }
 
-    private static String trimEcmaScriptWhitespace(String value) {
-        int start = 0;
-        int end = value.length();
-
-        while (start < end) {
-            int codePoint = value.codePointAt(start);
-            if (!isEcmaScriptWhitespace(codePoint)) {
-                break;
-            }
-            start += Character.charCount(codePoint);
-        }
-
-        while (start < end) {
-            int codePoint = value.codePointBefore(end);
-            if (!isEcmaScriptWhitespace(codePoint)) {
-                break;
-            }
-            end -= Character.charCount(codePoint);
-        }
-
-        return value.substring(start, end);
-    }
-
-    private static boolean isEcmaScriptWhitespace(int codePoint) {
-        return codePoint >= 0x0009 && codePoint <= 0x000D
-                || codePoint == 0x0020
-                || codePoint == 0x00A0
-                || codePoint == 0x1680
-                || codePoint >= 0x2000 && codePoint <= 0x200A
-                || codePoint == 0x2028
-                || codePoint == 0x2029
-                || codePoint == 0x202F
-                || codePoint == 0x205F
-                || codePoint == 0x3000
-                || codePoint == 0xFEFF;
-    }
 }
