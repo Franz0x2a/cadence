@@ -309,6 +309,95 @@ class MetadataResourceTest {
                 .then().statusCode(400).body("error", equalTo("Invalid section payload"));
     }
 
+    @Test
+    void tagRoutesRequireAuthentication() {
+        given().when().get("/api/tags").then()
+                .statusCode(401)
+                .body("error", equalTo("Unauthorized"));
+    }
+
+    @Test
+    void listsAndCreatesCurrentUserTagsWithLegacyFields() throws Exception {
+        insertTag("tag_zulu", USER_ID, "Zulu", "#222222");
+        insertTag("tag_alpha", USER_ID, "Alpha", null);
+        insertTag("tag_other", OTHER_USER_ID, "Other", "#999999");
+
+        Response listed = authenticated(USER_TOKEN).when().get("/api/tags");
+
+        listed.then().statusCode(200);
+        assertEquals(2, listed.jsonPath().getList("tags").size());
+        assertEquals("tag_alpha", listed.jsonPath().getString("tags[0].id"));
+        assertEquals("tag_zulu", listed.jsonPath().getString("tags[1].id"));
+        Map<String, Object> first = listed.jsonPath().getMap("tags[0]");
+        assertEquals(Set.of("id", "userId", "name", "color"), first.keySet());
+        assertEquals(USER_ID, first.get("userId"));
+        assertNull(first.get("color"));
+
+        Response created = authenticated(USER_TOKEN)
+                .contentType(ContentType.JSON)
+                .body("{\"name\":\"  Focus  \",\"color\":\"#123456\",\"ignored\":true}")
+                .when().post("/api/tags");
+
+        created.then().statusCode(201);
+        String tagId = created.jsonPath().getString("id");
+        assertTrue(tagId.matches("tag_[0-9a-f]{32}"), tagId);
+        StoredTag tag = storedTag(tagId);
+        assertEquals(USER_ID, tag.userId());
+        assertEquals("Focus", tag.name());
+        assertEquals("#123456", tag.color());
+    }
+
+    @Test
+    void tagPatchValidatesFindsOwnedRowsAndClearsOmittedColor() throws Exception {
+        insertTag("tag_1", USER_ID, "Original", "#123456");
+
+        authenticated(USER_TOKEN)
+                .contentType(ContentType.JSON)
+                .body("{\"name\":\"   \"}")
+                .when().patch("/api/tags/tag_1")
+                .then().statusCode(400).body("error", equalTo("Invalid tag payload"));
+
+        authenticated(USER_TOKEN)
+                .contentType(ContentType.JSON)
+                .body("{\"name\":\"Missing\"}")
+                .when().patch("/api/tags/tag_missing")
+                .then().statusCode(404).body("error", equalTo("Tag not found"));
+
+        authenticated(USER_TOKEN)
+                .contentType(ContentType.JSON)
+                .body("{\"name\":\"  Renamed  \"}")
+                .when().patch("/api/tags/tag_1")
+                .then().statusCode(200).body("ok", equalTo(true));
+
+        StoredTag tag = storedTag("tag_1");
+        assertEquals("Renamed", tag.name());
+        assertNull(tag.color());
+    }
+
+    @Test
+    void tagDeleteProtectsAnyTaskTagReferenceAndDeletesOnlyOwnedRows() throws Exception {
+        insertTag("tag_referenced", USER_ID, "Referenced", null);
+        insertTag("tag_owned", USER_ID, "Owned", null);
+        insertTag("tag_other", OTHER_USER_ID, "Other", null);
+        insertTask("task_other", OTHER_USER_ID);
+        insertTaskTag("task_other", "tag_referenced");
+
+        authenticated(USER_TOKEN).when().delete("/api/tags/tag_referenced").then()
+                .statusCode(409)
+                .body("error", equalTo("Tag is in use"));
+        assertTrue(tagExists("tag_referenced"));
+
+        authenticated(USER_TOKEN).when().delete("/api/tags/tag_other").then()
+                .statusCode(404)
+                .body("error", equalTo("Tag not found"));
+        assertTrue(tagExists("tag_other"));
+
+        authenticated(USER_TOKEN).when().delete("/api/tags/tag_owned").then()
+                .statusCode(200)
+                .body("ok", equalTo(true));
+        assertFalse(tagExists("tag_owned"));
+    }
+
     private static io.restassured.specification.RequestSpecification authenticated(String token) {
         return given().cookie(COOKIE_NAME, token);
     }
@@ -398,6 +487,47 @@ class MetadataResourceTest {
         });
     }
 
+    private void insertTag(String id, String userId, String name, String color) throws Exception {
+        database.transaction(connection -> {
+            try (var statement = connection.prepareStatement(
+                    "insert into tags (id, user_id, name, color) values (?, ?, ?, ?)")) {
+                statement.setString(1, id);
+                statement.setString(2, userId);
+                statement.setString(3, name);
+                statement.setString(4, color);
+                statement.executeUpdate();
+            }
+            return null;
+        });
+    }
+
+    private void insertTask(String id, String userId) throws Exception {
+        database.transaction(connection -> {
+            try (var statement = connection.prepareStatement(
+                    "insert into tasks (id, user_id, title, status, priority, sort_order, created_at, updated_at) "
+                            + "values (?, ?, 'Task', 'open', 'none', 1000, ?, ?)")) {
+                statement.setString(1, id);
+                statement.setString(2, userId);
+                statement.setString(3, CREATED_AT);
+                statement.setString(4, CREATED_AT);
+                statement.executeUpdate();
+            }
+            return null;
+        });
+    }
+
+    private void insertTaskTag(String taskId, String tagId) throws Exception {
+        database.transaction(connection -> {
+            try (var statement = connection.prepareStatement(
+                    "insert into task_tags (task_id, tag_id) values (?, ?)")) {
+                statement.setString(1, taskId);
+                statement.setString(2, tagId);
+                statement.executeUpdate();
+            }
+            return null;
+        });
+    }
+
     private void archiveList(String id) throws Exception {
         database.transaction(connection -> {
             try (var statement = connection.prepareStatement(
@@ -453,6 +583,34 @@ class MetadataResourceTest {
         });
     }
 
+    private StoredTag storedTag(String id) throws Exception {
+        return database.read(connection -> {
+            try (var statement = connection.prepareStatement(
+                    "select id, user_id, name, color from tags where id = ?")) {
+                statement.setString(1, id);
+                try (var rows = statement.executeQuery()) {
+                    assertTrue(rows.next(), "expected tag " + id);
+                    return new StoredTag(
+                            rows.getString("id"),
+                            rows.getString("user_id"),
+                            rows.getString("name"),
+                            rows.getString("color"));
+                }
+            }
+        });
+    }
+
+    private boolean tagExists(String id) throws Exception {
+        return database.read(connection -> {
+            try (var statement = connection.prepareStatement("select 1 from tags where id = ? limit 1")) {
+                statement.setString(1, id);
+                try (var rows = statement.executeQuery()) {
+                    return rows.next();
+                }
+            }
+        });
+    }
+
     private boolean sectionExists(String id) throws Exception {
         return database.read(connection -> {
             try (var statement = connection.prepareStatement("select 1 from sections where id = ? limit 1")) {
@@ -487,5 +645,8 @@ class MetadataResourceTest {
             long sortOrder,
             String createdAt,
             String updatedAt) {
+    }
+
+    private record StoredTag(String id, String userId, String name, String color) {
     }
 }
