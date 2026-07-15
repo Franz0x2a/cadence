@@ -92,6 +92,39 @@ class SqliteDriverContractTest {
     }
 
     @Test
+    void immediateTransactionAcquiresWriteLockBeforeWorkAndCommits() throws SQLException {
+        database.immediateTransaction(connection -> {
+            try (Connection contender = dataSource.getConnection();
+                    var configure = contender.createStatement();
+                    var begin = contender.createStatement()) {
+                configure.execute("PRAGMA busy_timeout = 0");
+                try {
+                    SQLException lockFailure = assertThrows(SQLException.class,
+                            () -> begin.execute("BEGIN IMMEDIATE"));
+                    String message = lockFailure.getMessage().toLowerCase(Locale.ROOT);
+                    assertTrue(message.contains("locked") || message.contains("busy"), message);
+                } finally {
+                    configure.execute("PRAGMA busy_timeout = 5000");
+                }
+            }
+            insertUser(connection, "immediate-commit-user", "immediate-commit@example.com");
+            return null;
+        });
+
+        assertEquals(1, userCount("immediate-commit-user"));
+    }
+
+    @Test
+    void immediateTransactionRollsBackFailedWork() throws SQLException {
+        assertThrows(IllegalStateException.class, () -> database.immediateTransaction(connection -> {
+            insertUser(connection, "immediate-rollback-user", "immediate-rollback@example.com");
+            throw new IllegalStateException("force rollback");
+        }));
+
+        assertEquals(0, userCount("immediate-rollback-user"));
+    }
+
+    @Test
     void reminderDeliveryClaimUsesConditionalUpsertAndReturning() throws SQLException {
         database.transaction(connection -> {
             insertUser(connection, USER_ID, "claim@example.com");
@@ -162,6 +195,18 @@ class SqliteDriverContractTest {
             statement.setString(4, NOW);
             statement.executeUpdate();
         }
+    }
+
+    private long userCount(String userId) throws SQLException {
+        return database.read(connection -> {
+            try (var statement = connection.prepareStatement("SELECT count(*) FROM users WHERE id = ?")) {
+                statement.setString(1, userId);
+                try (ResultSet resultSet = statement.executeQuery()) {
+                    resultSet.next();
+                    return resultSet.getLong(1);
+                }
+            }
+        });
     }
 
     private static void assertSqlitePragmas(Connection connection) throws SQLException {

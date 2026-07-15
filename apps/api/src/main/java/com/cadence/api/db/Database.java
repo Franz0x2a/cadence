@@ -77,6 +77,65 @@ public class Database {
         return result;
     }
 
+    public <T> T immediateTransaction(SqlWork<T> work) throws SQLException {
+        Objects.requireNonNull(work, "work");
+        Connection connection = dataSource.getConnection();
+        T result = null;
+        Throwable primaryFailure = null;
+        boolean transactionStarted = false;
+        boolean discardConnection = false;
+
+        try {
+            executeControlSql(connection, "BEGIN IMMEDIATE");
+            transactionStarted = true;
+            result = work.apply(connection);
+            executeControlSql(connection, "COMMIT");
+            transactionStarted = false;
+        } catch (SQLException | RuntimeException | Error failure) {
+            primaryFailure = failure;
+            if (transactionStarted) {
+                discardConnection = immediateRollbackFailed(connection, primaryFailure);
+            } else {
+                discardConnection = true;
+            }
+        }
+
+        if (discardConnection) {
+            try {
+                connection.abort(Runnable::run);
+            } catch (Throwable abortFailure) {
+                primaryFailure = recordFailure(primaryFailure, abortFailure);
+            }
+        }
+
+        try {
+            connection.close();
+        } catch (Throwable closeFailure) {
+            primaryFailure = recordFailure(primaryFailure, closeFailure);
+        }
+
+        if (primaryFailure != null) {
+            rethrow(primaryFailure);
+        }
+        return result;
+    }
+
+    private static void executeControlSql(Connection connection, String sql) throws SQLException {
+        try (var statement = connection.createStatement()) {
+            statement.execute(sql);
+        }
+    }
+
+    private static boolean immediateRollbackFailed(Connection connection, Throwable primaryFailure) {
+        try {
+            executeControlSql(connection, "ROLLBACK");
+            return false;
+        } catch (Throwable rollbackFailure) {
+            recordFailure(primaryFailure, rollbackFailure);
+            return true;
+        }
+    }
+
     private static boolean rollbackFailed(Connection connection, Throwable primaryFailure) {
         try {
             connection.rollback();

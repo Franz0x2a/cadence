@@ -583,6 +583,18 @@ class TaskResourceTest {
     }
 
     @Test
+    void rejectsOutOfRangeStoredRepeatRuleMonthEndFlag() throws Exception {
+        assertInvalidStoredRepeatRule(new RepeatRuleSeed(
+                "rr_month_end_two", USER_ID, "by_schedule", "monthly", 1, null, null, 2));
+    }
+
+    @Test
+    void rejectsFractionalStoredRepeatRuleMonthEndFlag() throws Exception {
+        assertInvalidStoredRepeatRule(new RepeatRuleSeed(
+                "rr_month_end_fractional", USER_ID, "by_schedule", "monthly", 1, null, null, 1.5));
+    }
+
+    @Test
     void completesNormallyWithoutASuccessorWhenTheRepeatRuleBelongsToAnotherUser() throws Exception {
         insertRepeatRule(new RepeatRuleSeed(
                 "rr_other_owned", OTHER_USER_ID, "by_schedule", "daily", 1, null, null, false));
@@ -837,7 +849,7 @@ class TaskResourceTest {
                 statement.setObject(5, rule.interval());
                 statement.setString(6, rule.daysOfWeekJson());
                 statement.setObject(7, rule.dayOfMonth());
-                statement.setBoolean(8, rule.isMonthEnd());
+                statement.setObject(8, rule.isMonthEnd());
                 statement.setString(9, CREATED_AT);
                 statement.setString(10, CREATED_AT);
                 statement.executeUpdate();
@@ -970,7 +982,7 @@ class TaskResourceTest {
             Number interval,
             String daysOfWeekJson,
             Number dayOfMonth,
-            boolean isMonthEnd) {
+            Object isMonthEnd) {
     }
 
     private record StoredTask(

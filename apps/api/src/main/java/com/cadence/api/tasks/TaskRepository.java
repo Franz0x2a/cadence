@@ -46,7 +46,7 @@ public class TaskRepository {
 
     public ListResult list(String userId, ListQuery query) {
         try {
-            return database.read(connection -> {
+            return database.transaction(connection -> {
                 if (query.listId() != null && !activeListExists(connection, userId, query.listId())) {
                     return new ListResult(false, List.of());
                 }
@@ -119,7 +119,7 @@ public class TaskRepository {
 
     public CreateOutcome create(CreateTaskValues values) {
         try {
-            return database.transaction(connection -> {
+            return database.immediateTransaction(connection -> {
                 if (hasValue(values.listId()) && !activeListExists(connection, values.userId(), values.listId())) {
                     return CreateOutcome.LIST_NOT_FOUND;
                 }
@@ -162,7 +162,7 @@ public class TaskRepository {
 
     public ReorderOutcome reorder(String userId, ReorderInput input, String updatedAt) {
         try {
-            return database.transaction(connection -> {
+            return database.immediateTransaction(connection -> {
                 List<TaskContainerRow> selectedTasks = findSelectedTasks(
                         connection,
                         userId,

@@ -198,7 +198,7 @@ public class TaskService {
         if (row.dayOfMonth() != null) {
             input.put("dayOfMonth", requireIntegralInt(row.dayOfMonth()));
         }
-        input.put("isMonthEnd", row.isMonthEnd());
+        input.put("isMonthEnd", requireBooleanFlag(row.isMonthEnd()));
 
         try {
             return repeatCalculator.validateRule(input);
@@ -231,6 +231,23 @@ public class TaskService {
         } catch (NumberFormatException | ArithmeticException error) {
             throw invalidRepeatRule();
         }
+    }
+
+    private static boolean requireBooleanFlag(Object value) {
+        if (!(value instanceof Byte
+                || value instanceof Short
+                || value instanceof Integer
+                || value instanceof Long)) {
+            throw invalidRepeatRule();
+        }
+        long flag = ((Number) value).longValue();
+        if (flag == 0L) {
+            return false;
+        }
+        if (flag == 1L) {
+            return true;
+        }
+        throw invalidRepeatRule();
     }
 
     private static String currentDate(String timeZone) {

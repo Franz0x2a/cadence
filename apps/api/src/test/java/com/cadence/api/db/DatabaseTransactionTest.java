@@ -1,6 +1,7 @@
 package com.cadence.api.db;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -11,6 +12,10 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 import javax.sql.DataSource;
 
@@ -68,6 +73,39 @@ class DatabaseTransactionTest {
 
         assertSame(resetFailure, thrown);
         assertTrue(fake.aborted);
+        assertTrue(fake.closed);
+    }
+
+    @Test
+    void immediateTransactionUsesRawControlSqlAroundSuccessfulWork() throws SQLException {
+        RawSqlConnection fake = new RawSqlConnection(null, null);
+
+        String result = database(fake.connection()).immediateTransaction(connection -> {
+            fake.events.add("WORK");
+            return "result";
+        });
+
+        assertEquals("result", result);
+        assertEquals(List.of("BEGIN IMMEDIATE", "WORK", "COMMIT", "CLOSE"), fake.events);
+        assertTrue(fake.closed);
+    }
+
+    @Test
+    void immediateTransactionRollsBackAndPreservesCleanupFailures() {
+        IllegalStateException primaryFailure = new IllegalStateException("work failed");
+        SQLException rollbackFailure = new SQLException("rollback failed");
+        SQLException closeFailure = new SQLException("close failed");
+        RawSqlConnection fake = new RawSqlConnection(rollbackFailure, closeFailure);
+
+        IllegalStateException thrown = assertThrows(IllegalStateException.class,
+                () -> database(fake.connection()).immediateTransaction(connection -> {
+                    fake.events.add("WORK");
+                    throw primaryFailure;
+                }));
+
+        assertSame(primaryFailure, thrown);
+        assertArrayEquals(new Throwable[] { rollbackFailure, closeFailure }, thrown.getSuppressed());
+        assertEquals(List.of("BEGIN IMMEDIATE", "WORK", "ROLLBACK", "CLOSE"), fake.events);
         assertTrue(fake.closed);
     }
 
@@ -171,6 +209,63 @@ class DatabaseTransactionTest {
                 throw failure;
             }
             return null;
+        }
+    }
+
+    private static final class RawSqlConnection implements InvocationHandler {
+
+        private final SQLException rollbackFailure;
+        private final SQLException closeFailure;
+        private final List<String> events = new ArrayList<>();
+        private boolean closed;
+
+        private RawSqlConnection(SQLException rollbackFailure, SQLException closeFailure) {
+            this.rollbackFailure = rollbackFailure;
+            this.closeFailure = closeFailure;
+        }
+
+        private Connection connection() {
+            return (Connection) Proxy.newProxyInstance(
+                    Connection.class.getClassLoader(),
+                    new Class<?>[] { Connection.class },
+                    this);
+        }
+
+        @Override
+        public Object invoke(Object proxy, Method method, Object[] arguments) throws Throwable {
+            return switch (method.getName()) {
+                case "createStatement" -> statement();
+                case "close" -> close();
+                case "isClosed" -> closed;
+                case "toString" -> "RawSqlConnection";
+                case "hashCode" -> System.identityHashCode(proxy);
+                case "equals" -> proxy == arguments[0];
+                default -> defaultValue(method.getReturnType());
+            };
+        }
+
+        private Statement statement() {
+            return (Statement) Proxy.newProxyInstance(
+                    Statement.class.getClassLoader(),
+                    new Class<?>[] { Statement.class },
+                    (proxy, method, arguments) -> {
+                        if (method.getName().equals("execute")
+                                || method.getName().equals("executeUpdate")
+                                || method.getName().equals("executeLargeUpdate")) {
+                            String sql = ((String) arguments[0]).trim().toUpperCase(Locale.ROOT);
+                            events.add(sql);
+                            if (sql.equals("ROLLBACK") && rollbackFailure != null) {
+                                throw rollbackFailure;
+                            }
+                        }
+                        return defaultValue(method.getReturnType());
+                    });
+        }
+
+        private Object close() throws SQLException {
+            events.add("CLOSE");
+            closed = true;
+            return FakeConnection.fail(closeFailure);
         }
     }
 }

@@ -34,7 +34,7 @@ public class RepeatRuleRepository {
                         rows.getObject("interval"),
                         rows.getString("days_of_week_json"),
                         rows.getObject("day_of_month"),
-                        rows.getBoolean("is_month_end")));
+                        rows.getObject("is_month_end")));
             }
         }
     }
@@ -46,6 +46,6 @@ public class RepeatRuleRepository {
             Object interval,
             String daysOfWeekJson,
             Object dayOfMonth,
-            boolean isMonthEnd) {
+            Object isMonthEnd) {
     }
 }
