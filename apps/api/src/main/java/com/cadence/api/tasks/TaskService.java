@@ -1,5 +1,6 @@
 package com.cadence.api.tasks;
 
+import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.DateTimeException;
 import java.time.Instant;
@@ -28,8 +29,10 @@ import com.cadence.api.tasks.TaskModels.ReorderOutcome;
 import com.cadence.api.tasks.TaskModels.ReopenOutcome;
 import com.cadence.api.tasks.TaskModels.SuccessorValues;
 import com.cadence.api.tasks.TaskModels.TaskReadDto;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import jakarta.enterprise.context.ApplicationScoped;
@@ -42,6 +45,7 @@ public class TaskService {
     private final TaskRepository repository;
     private final RepeatRuleRepository repeatRules;
     private final ObjectMapper objectMapper;
+    private final ObjectReader strictJsonReader;
     private final RepeatCalculator repeatCalculator;
 
     @Inject
@@ -54,6 +58,7 @@ public class TaskService {
         this.repository = repository;
         this.repeatRules = repeatRules;
         this.objectMapper = objectMapper;
+        this.strictJsonReader = objectMapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         this.repeatCalculator = new RepeatCalculator();
     }
 
@@ -181,17 +186,17 @@ public class TaskService {
         ObjectNode input = objectMapper.createObjectNode();
         input.put("mode", row.mode());
         input.put("frequency", row.frequency());
-        input.put("interval", row.interval());
+        input.put("interval", requireIntegralInt(row.interval()));
         if (row.daysOfWeekJson() != null && !row.daysOfWeekJson().isEmpty()) {
             try {
-                JsonNode daysOfWeek = objectMapper.readTree(row.daysOfWeekJson());
+                JsonNode daysOfWeek = strictJsonReader.readTree(row.daysOfWeekJson());
                 input.set("daysOfWeek", daysOfWeek);
             } catch (Exception error) {
                 throw invalidRepeatRule();
             }
         }
         if (row.dayOfMonth() != null) {
-            input.put("dayOfMonth", row.dayOfMonth());
+            input.put("dayOfMonth", requireIntegralInt(row.dayOfMonth()));
         }
         input.put("isMonthEnd", row.isMonthEnd());
 
@@ -215,6 +220,17 @@ public class TaskService {
 
     private static ApiException invalidRepeatRule() {
         return new ApiException(400, "Invalid repeat rule");
+    }
+
+    private static int requireIntegralInt(Object value) {
+        if (!(value instanceof Number number)) {
+            throw invalidRepeatRule();
+        }
+        try {
+            return new BigDecimal(number.toString()).intValueExact();
+        } catch (NumberFormatException | ArithmeticException error) {
+            throw invalidRepeatRule();
+        }
     }
 
     private static String currentDate(String timeZone) {

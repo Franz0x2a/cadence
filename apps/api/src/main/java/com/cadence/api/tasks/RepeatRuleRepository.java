@@ -27,16 +27,13 @@ public class RepeatRuleRepository {
                 if (!rows.next()) {
                     return Optional.empty();
                 }
-                Integer dayOfMonth = rows.getObject("day_of_month") == null
-                        ? null
-                        : rows.getInt("day_of_month");
                 return Optional.of(new RepeatRuleRow(
                         rows.getString("id"),
                         rows.getString("mode"),
                         rows.getString("frequency"),
-                        rows.getInt("interval"),
+                        rows.getObject("interval"),
                         rows.getString("days_of_week_json"),
-                        dayOfMonth,
+                        rows.getObject("day_of_month"),
                         rows.getBoolean("is_month_end")));
             }
         }
@@ -46,9 +43,9 @@ public class RepeatRuleRepository {
             String id,
             String mode,
             String frequency,
-            int interval,
+            Object interval,
             String daysOfWeekJson,
-            Integer dayOfMonth,
+            Object dayOfMonth,
             boolean isMonthEnd) {
     }
 }

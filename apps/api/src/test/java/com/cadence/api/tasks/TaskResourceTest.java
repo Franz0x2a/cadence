@@ -565,6 +565,24 @@ class TaskResourceTest {
     }
 
     @Test
+    void rejectsTrailingTokensInStoredRepeatRuleDays() throws Exception {
+        assertInvalidStoredRepeatRule(new RepeatRuleSeed(
+                "rr_days_trailing", USER_ID, "by_schedule", "weekly", 1, "[1] garbage", null, false));
+    }
+
+    @Test
+    void rejectsFractionalStoredRepeatRuleInterval() throws Exception {
+        assertInvalidStoredRepeatRule(new RepeatRuleSeed(
+                "rr_fractional_interval", USER_ID, "by_schedule", "daily", 1.5, null, null, false));
+    }
+
+    @Test
+    void rejectsFractionalStoredRepeatRuleDayOfMonth() throws Exception {
+        assertInvalidStoredRepeatRule(new RepeatRuleSeed(
+                "rr_fractional_day_month", USER_ID, "by_schedule", "monthly", 1, null, 1.5, false));
+    }
+
+    @Test
     void completesNormallyWithoutASuccessorWhenTheRepeatRuleBelongsToAnotherUser() throws Exception {
         insertRepeatRule(new RepeatRuleSeed(
                 "rr_other_owned", OTHER_USER_ID, "by_schedule", "daily", 1, null, null, false));
@@ -816,7 +834,7 @@ class TaskResourceTest {
                 statement.setString(2, rule.userId());
                 statement.setString(3, rule.mode());
                 statement.setString(4, rule.frequency());
-                statement.setInt(5, rule.interval());
+                statement.setObject(5, rule.interval());
                 statement.setString(6, rule.daysOfWeekJson());
                 statement.setObject(7, rule.dayOfMonth());
                 statement.setBoolean(8, rule.isMonthEnd());
@@ -826,6 +844,21 @@ class TaskResourceTest {
             }
             return null;
         });
+    }
+
+    private void assertInvalidStoredRepeatRule(RepeatRuleSeed rule) throws Exception {
+        insertRepeatRule(rule);
+        String taskId = "task_" + rule.id();
+        insertTask(task(taskId, USER_ID, null, null, "Invalid rule", "open", "2026-07-15", 1000, null)
+                .withRepeatRuleId(rule.id()));
+        StoredTask before = storedTask(taskId);
+        long taskCountBefore = taskCount();
+
+        authenticated(USER_TOKEN).when().post("/api/tasks/{id}/complete", taskId).then()
+                .statusCode(400).body("error", equalTo("Invalid repeat rule"));
+
+        assertEquals(before, storedTask(taskId));
+        assertEquals(taskCountBefore, taskCount());
     }
 
     private void insertTaskRelations(String taskId) throws Exception {
@@ -934,9 +967,9 @@ class TaskResourceTest {
             String userId,
             String mode,
             String frequency,
-            int interval,
+            Number interval,
             String daysOfWeekJson,
-            Integer dayOfMonth,
+            Number dayOfMonth,
             boolean isMonthEnd) {
     }
 
