@@ -414,6 +414,221 @@ class MetadataResourceTest {
         }
     }
 
+    @Test
+    void customFieldRoutesRequireAuthentication() {
+        given().when().get("/api/custom-fields?listId=list_1").then()
+                .statusCode(401)
+                .body("error", equalTo("Unauthorized"));
+    }
+
+    @Test
+    void customFieldsRequireAnActiveOwnedListAndReturnLegacyRows() throws Exception {
+        insertList("list_1", USER_ID, "Active", null, 1000, null);
+        insertList("list_archived", USER_ID, "Archived", null, 2000, "2026-07-12T01:00:00.000Z");
+        insertList("list_other", OTHER_USER_ID, "Other", null, 1000, null);
+        insertCustomField("field_second", USER_ID, "list_1", "Choice", "single_select", "[\"A\",\"B\"]", 2000);
+        insertCustomField("field_first", USER_ID, "list_1", "Notes", "text", null, 1000);
+        insertCustomField("field_other", OTHER_USER_ID, "list_other", "Other", "text", null, 500);
+
+        authenticated(USER_TOKEN).when().get("/api/custom-fields").then()
+                .statusCode(400).body("error", equalTo("listId is required"));
+        authenticated(USER_TOKEN).when().get("/api/custom-fields?listId=").then()
+                .statusCode(400).body("error", equalTo("listId is required"));
+        authenticated(USER_TOKEN).when().get("/api/custom-fields?listId=list_archived").then()
+                .statusCode(404).body("error", equalTo("List not found"));
+        authenticated(USER_TOKEN).when().get("/api/custom-fields?listId=list_other").then()
+                .statusCode(404).body("error", equalTo("List not found"));
+
+        Response response = authenticated(USER_TOKEN).when().get("/api/custom-fields?listId=list_1");
+
+        response.then().statusCode(200);
+        assertEquals(2, response.jsonPath().getList("customFields").size());
+        assertEquals("field_first", response.jsonPath().getString("customFields[0].id"));
+        assertEquals("field_second", response.jsonPath().getString("customFields[1].id"));
+        Map<String, Object> first = response.jsonPath().getMap("customFields[0]");
+        assertEquals(Set.of(
+                "id", "userId", "listId", "name", "type", "optionsJson", "sortOrder", "createdAt", "updatedAt"),
+                first.keySet());
+        assertEquals(USER_ID, first.get("userId"));
+        assertEquals("list_1", first.get("listId"));
+        assertNull(first.get("optionsJson"));
+        assertEquals("[\"A\",\"B\"]", response.jsonPath().getString("customFields[1].optionsJson"));
+    }
+
+    @Test
+    void createsCustomFieldsWithLegacyValidationAndOptionNormalization() throws Exception {
+        insertList("list_1", USER_ID, "Active", null, 1000, null);
+
+        authenticated(USER_TOKEN).contentType(ContentType.JSON).body("[]")
+                .when().post("/api/custom-fields")
+                .then().statusCode(400).body("error", equalTo("Invalid custom field payload"));
+        authenticated(USER_TOKEN).contentType(ContentType.JSON)
+                .body("{\"listId\":\"list_1\",\"name\":\"   \",\"type\":\"text\"}")
+                .when().post("/api/custom-fields")
+                .then().statusCode(400).body("error", equalTo("Invalid custom field payload"));
+        authenticated(USER_TOKEN).contentType(ContentType.JSON)
+                .body("{\"listId\":\"list_1\",\"name\":\"Effort\",\"type\":\"choice\"}")
+                .when().post("/api/custom-fields")
+                .then().statusCode(400).body("error", equalTo("Invalid custom field payload"));
+        authenticated(USER_TOKEN).contentType(ContentType.JSON)
+                .body("{\"listId\":\"list_1\",\"name\":\"Effort\",\"type\":\"text\",\"options\":null}")
+                .when().post("/api/custom-fields")
+                .then().statusCode(400).body("error", equalTo("Invalid custom field payload"));
+
+        authenticated(USER_TOKEN).contentType(ContentType.JSON)
+                .body("{\"listId\":\"list_missing\",\"name\":\"Effort\",\"type\":\"number\",\"options\":[\"High\"]}")
+                .when().post("/api/custom-fields")
+                .then().statusCode(404).body("error", equalTo("List not found"));
+        authenticated(USER_TOKEN).contentType(ContentType.JSON)
+                .body("{\"listId\":\"list_1\",\"name\":\"Effort\",\"type\":\"number\",\"options\":[\"High\"]}")
+                .when().post("/api/custom-fields")
+                .then().statusCode(400)
+                .body("error", equalTo("Only single_select custom fields can define options"));
+        authenticated(USER_TOKEN).contentType(ContentType.JSON)
+                .body("{\"listId\":\"list_1\",\"name\":\"Choice\",\"type\":\"single_select\"}")
+                .when().post("/api/custom-fields")
+                .then().statusCode(400)
+                .body("error", equalTo("single_select custom fields require at least one option"));
+        authenticated(USER_TOKEN).contentType(ContentType.JSON)
+                .body("{\"listId\":\"list_1\",\"name\":\"Choice\",\"type\":\"single_select\",\"options\":[]}")
+                .when().post("/api/custom-fields")
+                .then().statusCode(400)
+                .body("error", equalTo("single_select custom fields require at least one option"));
+
+        Response textCreated = authenticated(USER_TOKEN).contentType(ContentType.JSON)
+                .body("{\"listId\":\"list_1\",\"name\":\"Text\",\"type\":\"text\",\"options\":[]}")
+                .when().post("/api/custom-fields");
+        textCreated.then().statusCode(201);
+        assertNull(storedCustomField(textCreated.jsonPath().getString("id")).optionsJson());
+
+        Response selectCreated = authenticated(USER_TOKEN).contentType(ContentType.JSON)
+                .body("{\"listId\":\"list_1\",\"name\":\"  Priority  \",\"type\":\"single_select\","
+                        + "\"options\":[\" High \",\"High\"],\"ignored\":true}")
+                .when().post("/api/custom-fields");
+
+        selectCreated.then().statusCode(201);
+        String fieldId = selectCreated.jsonPath().getString("id");
+        assertTrue(fieldId.matches("field_[0-9a-f]{32}"), fieldId);
+        StoredCustomField field = storedCustomField(fieldId);
+        assertEquals(USER_ID, field.userId());
+        assertEquals("list_1", field.listId());
+        assertEquals("Priority", field.name());
+        assertEquals("single_select", field.type());
+        assertEquals("[\"High\",\"High\"]", field.optionsJson());
+        assertTrue(field.sortOrder() > 0);
+        assertTrue(field.createdAt().matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z"));
+        assertEquals(field.createdAt(), field.updatedAt());
+    }
+
+    @Test
+    void customFieldPatchIsFullReplacementWithLegacyErrorPriorityAndTypeProtection() throws Exception {
+        insertList("list_1", USER_ID, "Active", null, 1000, null);
+        insertList("list_2", USER_ID, "Other", null, 2000, null);
+        insertCustomField("field_text", USER_ID, "list_1", "Text", "text", null, 1000);
+        insertCustomField("field_select", USER_ID, "list_1", "Choice", "single_select", "[\"A\"]", 2000);
+        insertCustomField("field_values", USER_ID, "list_1", "With values", "text", null, 3000);
+        insertTask("task_1", USER_ID);
+        insertCustomFieldValue("value_1", USER_ID, "task_1", "field_values", "\"saved\"");
+
+        authenticated(USER_TOKEN).contentType(ContentType.JSON).body("{}")
+                .when().patch("/api/custom-fields/field_text")
+                .then().statusCode(400).body("error", equalTo("Invalid custom field payload"));
+        authenticated(USER_TOKEN).contentType(ContentType.JSON)
+                .body("{\"name\":\"Missing\",\"type\":\"number\",\"options\":[\"High\"]}")
+                .when().patch("/api/custom-fields/field_missing")
+                .then().statusCode(404).body("error", equalTo("Custom field not found"));
+        authenticated(USER_TOKEN).contentType(ContentType.JSON)
+                .body("{\"name\":\"Effort\",\"type\":\"number\",\"options\":[\"High\"]}")
+                .when().patch("/api/custom-fields/field_text")
+                .then().statusCode(400)
+                .body("error", equalTo("Only single_select custom fields can define options"));
+
+        authenticated(USER_TOKEN).contentType(ContentType.JSON)
+                .body("{\"listId\":\"list_2\",\"name\":\"  Effort  \",\"type\":\"number\"}")
+                .when().patch("/api/custom-fields/field_text")
+                .then().statusCode(200).body("ok", equalTo(true));
+        StoredCustomField changed = storedCustomField("field_text");
+        assertEquals("list_1", changed.listId());
+        assertEquals("Effort", changed.name());
+        assertEquals("number", changed.type());
+        assertNull(changed.optionsJson());
+
+        authenticated(USER_TOKEN).contentType(ContentType.JSON)
+                .body("{\"name\":\"Choice renamed\",\"type\":\"single_select\"}")
+                .when().patch("/api/custom-fields/field_select")
+                .then().statusCode(400)
+                .body("error", equalTo("single_select custom fields require at least one option"));
+        authenticated(USER_TOKEN).contentType(ContentType.JSON)
+                .body("{\"name\":\"Choice renamed\",\"type\":\"single_select\",\"options\":[\" B \",\"B\"]}")
+                .when().patch("/api/custom-fields/field_select")
+                .then().statusCode(200).body("ok", equalTo(true));
+        assertEquals("[\"B\",\"B\"]", storedCustomField("field_select").optionsJson());
+
+        authenticated(USER_TOKEN).contentType(ContentType.JSON)
+                .body("{\"name\":\"Blocked\",\"type\":\"number\"}")
+                .when().patch("/api/custom-fields/field_values")
+                .then().statusCode(409)
+                .body("error", equalTo("Custom field type cannot be changed while values exist"));
+        assertEquals("text", storedCustomField("field_values").type());
+
+        authenticated(USER_TOKEN).contentType(ContentType.JSON)
+                .body("{\"name\":\"Renamed\",\"type\":\"text\"}")
+                .when().patch("/api/custom-fields/field_values")
+                .then().statusCode(200).body("ok", equalTo(true));
+        assertEquals("Renamed", storedCustomField("field_values").name());
+    }
+
+    @Test
+    void customFieldPatchAndDeleteRespectActiveOwnershipAndReferences() throws Exception {
+        insertList("list_1", USER_ID, "Active", null, 1000, null);
+        insertList("list_archived", USER_ID, "Archived", null, 2000, "2026-07-12T01:00:00.000Z");
+        insertList("list_other", OTHER_USER_ID, "Other", null, 1000, null);
+        insertCustomField("field_archived", USER_ID, "list_archived", "Archived", "text", null, 1000);
+        insertCustomField("field_other", OTHER_USER_ID, "list_other", "Other", "text", null, 1000);
+        insertCustomField("field_referenced", USER_ID, "list_1", "Referenced", "text", null, 1000);
+        insertCustomField("field_owned", USER_ID, "list_1", "Owned", "text", null, 2000);
+        insertTask("task_other", OTHER_USER_ID);
+        insertCustomFieldValue("value_other", OTHER_USER_ID, "task_other", "field_referenced", "\"saved\"");
+
+        authenticated(USER_TOKEN).when().delete("/api/custom-fields/field_referenced").then()
+                .statusCode(409).body("error", equalTo("Custom field is in use"));
+        assertTrue(customFieldExists("field_referenced"));
+
+        authenticated(USER_TOKEN).when().delete("/api/custom-fields/field_owned").then()
+                .statusCode(200).body("ok", equalTo(true));
+        assertFalse(customFieldExists("field_owned"));
+
+        authenticated(USER_TOKEN).contentType(ContentType.JSON)
+                .body("{\"name\":\"Blocked\",\"type\":\"text\"}")
+                .when().patch("/api/custom-fields/field_archived")
+                .then().statusCode(404).body("error", equalTo("Custom field not found"));
+        authenticated(USER_TOKEN).when().delete("/api/custom-fields/field_archived").then()
+                .statusCode(404).body("error", equalTo("Custom field not found"));
+        authenticated(USER_TOKEN).contentType(ContentType.JSON)
+                .body("{\"name\":\"Blocked\",\"type\":\"text\"}")
+                .when().patch("/api/custom-fields/field_other")
+                .then().statusCode(404).body("error", equalTo("Custom field not found"));
+        authenticated(USER_TOKEN).when().delete("/api/custom-fields/field_other").then()
+                .statusCode(404).body("error", equalTo("Custom field not found"));
+    }
+
+    @Test
+    void customFieldDeleteMapsForeignKeyRaceToInUse() throws Exception {
+        insertList("list_1", USER_ID, "Active", null, 1000, null);
+        insertCustomField("field_delete_race", USER_ID, "list_1", "Race", "text", null, 1000);
+        insertTask("task_field_race", USER_ID);
+        createCustomFieldDeleteReferenceTrigger();
+
+        try {
+            authenticated(USER_TOKEN).when().delete("/api/custom-fields/field_delete_race").then()
+                    .statusCode(409)
+                    .body("error", equalTo("Custom field is in use"));
+            assertTrue(customFieldExists("field_delete_race"));
+        } finally {
+            dropCustomFieldDeleteReferenceTrigger();
+        }
+    }
+
     private static io.restassured.specification.RequestSpecification authenticated(String token) {
         return given().cookie(COOKIE_NAME, token);
     }
@@ -544,6 +759,81 @@ class MetadataResourceTest {
         });
     }
 
+    private void insertCustomField(
+            String id,
+            String userId,
+            String listId,
+            String name,
+            String type,
+            String optionsJson,
+            long sortOrder) throws Exception {
+        database.transaction(connection -> {
+            try (var statement = connection.prepareStatement(
+                    "insert into custom_field_definitions "
+                            + "(id, user_id, list_id, name, type, options_json, sort_order, created_at, updated_at) "
+                            + "values (?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                statement.setString(1, id);
+                statement.setString(2, userId);
+                statement.setString(3, listId);
+                statement.setString(4, name);
+                statement.setString(5, type);
+                statement.setString(6, optionsJson);
+                statement.setLong(7, sortOrder);
+                statement.setString(8, CREATED_AT);
+                statement.setString(9, CREATED_AT);
+                statement.executeUpdate();
+            }
+            return null;
+        });
+    }
+
+    private void insertCustomFieldValue(String id, String userId, String taskId, String fieldId, String valueJson)
+            throws Exception {
+        database.transaction(connection -> {
+            try (var statement = connection.prepareStatement(
+                    "insert into custom_field_values (id, user_id, task_id, field_id, value_json, updated_at) "
+                            + "values (?, ?, ?, ?, ?, ?)")) {
+                statement.setString(1, id);
+                statement.setString(2, userId);
+                statement.setString(3, taskId);
+                statement.setString(4, fieldId);
+                statement.setString(5, valueJson);
+                statement.setString(6, CREATED_AT);
+                statement.executeUpdate();
+            }
+            return null;
+        });
+    }
+
+    private void createCustomFieldDeleteReferenceTrigger() throws Exception {
+        database.transaction(connection -> {
+            try (var statement = connection.createStatement()) {
+                statement.executeUpdate("""
+                        create trigger custom_field_delete_reference_before_delete
+                        before delete on custom_field_definitions
+                        when old.id = 'field_delete_race'
+                        begin
+                            insert into custom_field_values
+                                (id, user_id, task_id, field_id, value_json, updated_at)
+                            values
+                                ('value_delete_race', 'usr_1', 'task_field_race', old.id, '"race"',
+                                 '2026-07-12T00:00:00.000Z');
+                        end
+                        """);
+            }
+            return null;
+        });
+    }
+
+    private void dropCustomFieldDeleteReferenceTrigger() throws Exception {
+        database.transaction(connection -> {
+            try (var statement = connection.createStatement()) {
+                statement.executeUpdate("drop trigger if exists custom_field_delete_reference_before_delete");
+            }
+            return null;
+        });
+    }
+
     private void createTagDeleteReferenceTrigger() throws Exception {
         database.transaction(connection -> {
             try (var statement = connection.createStatement()) {
@@ -652,6 +942,41 @@ class MetadataResourceTest {
         });
     }
 
+    private StoredCustomField storedCustomField(String id) throws Exception {
+        return database.read(connection -> {
+            try (var statement = connection.prepareStatement(
+                    "select id, user_id, list_id, name, type, options_json, sort_order, created_at, updated_at "
+                            + "from custom_field_definitions where id = ?")) {
+                statement.setString(1, id);
+                try (var rows = statement.executeQuery()) {
+                    assertTrue(rows.next(), "expected custom field " + id);
+                    return new StoredCustomField(
+                            rows.getString("id"),
+                            rows.getString("user_id"),
+                            rows.getString("list_id"),
+                            rows.getString("name"),
+                            rows.getString("type"),
+                            rows.getString("options_json"),
+                            rows.getLong("sort_order"),
+                            rows.getString("created_at"),
+                            rows.getString("updated_at"));
+                }
+            }
+        });
+    }
+
+    private boolean customFieldExists(String id) throws Exception {
+        return database.read(connection -> {
+            try (var statement = connection.prepareStatement(
+                    "select 1 from custom_field_definitions where id = ? limit 1")) {
+                statement.setString(1, id);
+                try (var rows = statement.executeQuery()) {
+                    return rows.next();
+                }
+            }
+        });
+    }
+
     private boolean sectionExists(String id) throws Exception {
         return database.read(connection -> {
             try (var statement = connection.prepareStatement("select 1 from sections where id = ? limit 1")) {
@@ -689,5 +1014,17 @@ class MetadataResourceTest {
     }
 
     private record StoredTag(String id, String userId, String name, String color) {
+    }
+
+    private record StoredCustomField(
+            String id,
+            String userId,
+            String listId,
+            String name,
+            String type,
+            String optionsJson,
+            long sortOrder,
+            String createdAt,
+            String updatedAt) {
     }
 }
