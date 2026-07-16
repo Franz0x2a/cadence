@@ -92,7 +92,7 @@ Use these Quarkus capabilities:
 
 - REST API: RESTEasy Reactive with Jackson JSON.
 - Dependency injection: Quarkus Arc.
-- SQLite access: Quarkiverse SQLite JDBC extension with Agroal datasource pooling.
+- SQLite access: Agroal datasource pooling with the pinned Xerial `sqlite-jdbc` driver in JVM mode (`db-kind=other`).
 - Migrations: Flyway.
 - Scheduling: Quarkus Scheduler.
 - Tests: JUnit 5, RestAssured, Quarkus test support.
@@ -345,7 +345,7 @@ Mitigation: keep a small datasource pool, use short transactions, enable busy ti
 
 Risk: the reminder service relies on `INSERT ... ON CONFLICT(task_id, reminder_at, channel) DO UPDATE SET ... WHERE <lease/status predicates> RETURNING id` to atomically claim one delivery per 5-minute run. Older SQLite JDBC drivers or native builds may not return results from a `RETURNING` clause over JDBC.
 
-Mitigation: verify this exact upsert-with-lease against the chosen Quarkiverse SQLite driver in an integration test before porting the reminder service. If `RETURNING` is unavailable, fall back to a two-step `INSERT OR IGNORE` then `SELECT id` of the affected row, or an explicit `SELECT`-then-`INSERT` inside a short transaction guarded by the unique index.
+Mitigation: verify this exact upsert-with-lease against the chosen Xerial SQLite JDBC and Agroal stack in an integration test before porting the reminder service. If `RETURNING` is unavailable, fall back to a two-step `INSERT OR IGNORE` then `SELECT id` of the affected row, or an explicit `SELECT`-then-`INSERT` inside a short transaction guarded by the unique index.
 
 Risk: D1 enforces foreign keys; plain SQLite does not unless explicitly enabled, and every table declares `ON DELETE no action`. Without enforcement, orphaned child rows can accumulate silently after deletes.
 
@@ -383,5 +383,5 @@ The migration is done when:
 
 ## 16. References
 
-- Quarkus SQLite JDBC extension: https://quarkus.io/extensions/io.quarkiverse.jdbc/quarkus-jdbc-sqlite/
+- Xerial SQLite JDBC driver: https://github.com/xerial/sqlite-jdbc
 - Quarkus datasource guide: https://quarkus.io/guides/datasource

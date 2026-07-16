@@ -140,6 +140,15 @@ if (!existsSync(join(root, "Dockerfile"))) {
   if (!dockerfile.includes("node:24-alpine")) fail("Dockerfile is missing the Node 24 web stage");
   if (!dockerfile.includes("maven:3.9-eclipse-temurin-21")) fail("Dockerfile is missing the Java 21 Maven stage");
   if (!dockerfile.includes("eclipse-temurin:21-jre")) fail("Dockerfile is missing the Java 21 runtime stage");
+  const sharedBuildIndex = dockerfile.indexOf("pnpm --filter @cadence/shared build");
+  const tsconfigCopyIndex = dockerfile.search(/^COPY .*\btsconfig\.base\.json\b.*$/m);
+  const parityCopyIndex = dockerfile.search(/^COPY parity(?:\s|$).*$/m);
+  if (tsconfigCopyIndex === -1 || tsconfigCopyIndex > sharedBuildIndex) {
+    fail("Dockerfile must copy tsconfig.base.json before building the shared package");
+  }
+  if (parityCopyIndex === -1 || parityCopyIndex > sharedBuildIndex) {
+    fail("Dockerfile must copy parity fixtures before building the shared package");
+  }
   if (!dockerfile.includes("sqlite3")) fail("Dockerfile runtime does not install sqlite3");
   if (!/^USER cadence$/m.test(dockerfile)) fail("Dockerfile runtime does not switch to the cadence user");
   if (!dockerfile.includes('CMD ["java", "-jar", "/app/quarkus-run.jar"]')) {

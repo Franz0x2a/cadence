@@ -19,6 +19,8 @@ RUN --mount=type=cache,id=cadence-pnpm,target=/pnpm/store \
 
 COPY packages/shared packages/shared
 COPY apps/web apps/web
+COPY tsconfig.base.json tsconfig.base.json
+COPY parity parity
 
 RUN pnpm --filter @cadence/shared build && \
     pnpm --filter @cadence/web build
